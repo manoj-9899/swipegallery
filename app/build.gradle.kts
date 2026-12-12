@@ -15,6 +15,7 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    manifestPlaceholders["appLabel"] = "@string/app_name"
   }
 
   val releaseKeystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
@@ -37,6 +38,10 @@ android {
   }
 
   buildTypes {
+    debug {
+      applicationIdSuffix = ".debug"
+      manifestPlaceholders["appLabel"] = "SwipeGallery Debug"
+    }
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
