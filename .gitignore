@@ -1,5 +1,5 @@
 *.iml
-.gradle
+.gradle/
 .kotlin
 /local.properties
 /.idea/caches
@@ -9,11 +9,20 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
+build/
 /captures
 .externalNativeBuild
 .cxx
 local.properties
-.env
-debug.keystore
 .android-preview/
+
+# Secrets, environment files, and signing keystores
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.bks
+*.base64
+debug.keystore
+google-services.json

@@ -10,6 +10,7 @@ The following font files are included unmodified in `app/src/main/res/font/` and
 ### Playfair Display
 - **File:** `app/src/main/res/font/playfair_display.ttf`
 - **Copyright:** Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display)
+- **Reserved Font Name:** `"Playfair Display"` (Modified versions may not use the Reserved Font Name without prior written permission from the copyright holder, per SIL OFL 1.1 Section 3)
 - **License:** SIL Open Font License, Version 1.1 (`OFL-1.1`)
 - **Full License Text:** [`LICENSES/OFL-1.1.txt`](LICENSES/OFL-1.1.txt)
 
