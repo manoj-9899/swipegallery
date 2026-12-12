@@ -1,0 +1,190 @@
+package com.example.data
+
+import android.app.RecoverableSecurityException
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.Context
+import android.content.IntentSender
+import android.os.Build
+import android.provider.MediaStore
+import com.example.data.model.PhotoItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+sealed interface LegacyDeleteResult {
+    data class Completed(val deletedIds: Set<Long>, val failedCount: Int) : LegacyDeleteResult
+    data class NeedsConsent(
+        val intentSender: IntentSender,
+        val targetPhotoId: Long,
+        val deletedIdsSoFar: Set<Long>
+    ) : LegacyDeleteResult
+}
+
+/**
+ * Repository wrapping Android MediaStore queries and supported consent-based Trash/Delete APIs.
+ */
+class MediaStorePhotoRepository(context: Context) {
+
+    private val contentResolver: ContentResolver = context.applicationContext.contentResolver
+
+    /**
+     * Queries local device photos in reverse chronological order (newest first).
+     * Excludes already-trashed and pending images on Android 10+.
+     */
+    suspend fun loadPhotos(): List<PhotoItem> = withContext(Dispatchers.IO) {
+        val photos = ArrayList<PhotoItem>()
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.SIZE
+        )
+
+        val selection = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                "${MediaStore.Images.Media.IS_TRASHED} = 0 AND ${MediaStore.Images.Media.IS_PENDING} = 0"
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                "${MediaStore.Images.Media.IS_PENDING} = 0"
+            }
+            else -> null
+        }
+
+        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+
+        contentResolver.query(
+            collection,
+            projection,
+            selection,
+            null,
+            sortOrder
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+            val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+            val dateTakenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
+            val dateAddedCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+            val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                val dateTaken = if (dateTakenCol >= 0 && !cursor.isNull(dateTakenCol)) {
+                    cursor.getLong(dateTakenCol)
+                } else {
+                    0L
+                }
+                val dateAddedSec = if (dateAddedCol >= 0 && !cursor.isNull(dateAddedCol)) {
+                    cursor.getLong(dateAddedCol)
+                } else {
+                    0L
+                }
+                val effectiveTimestamp = when {
+                    dateTaken > 0L -> dateTaken
+                    dateAddedSec > 0L -> dateAddedSec * 1000L
+                    else -> 0L
+                }
+                val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) {
+                    cursor.getLong(sizeCol).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+
+                val uri = ContentUris.withAppendedId(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    id
+                )
+
+                photos.add(
+                    PhotoItem(
+                        id = id,
+                        contentUri = uri,
+                        displayName = name,
+                        dateTakenMillis = effectiveTimestamp,
+                        sizeBytes = size
+                    )
+                )
+            }
+        }
+
+        // Enforce deterministic reverse chronological ordering across all OEM MediaStore providers.
+        photos.sortWith(
+            compareByDescending<PhotoItem> { it.dateTakenMillis }
+                .thenByDescending { it.id }
+        )
+        photos
+    }
+
+    /**
+     * Builds an Android 11+ (API 30+) MediaStore Trash consent request for the provided photos.
+     * Filters to URIs that still exist in MediaStore to prevent IllegalArgumentException.
+     */
+    suspend fun createTrashConsentRequest(photos: List<PhotoItem>): IntentSender? =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || photos.isEmpty()) {
+                return@withContext null
+            }
+            val validUris = photos.map { it.contentUri }.filter { uriExists(it) }
+            if (validUris.isEmpty()) {
+                return@withContext null
+            }
+            MediaStore.createTrashRequest(contentResolver, validUris, true).intentSender
+        }
+
+    /**
+     * Deletes photos on Android 7–10 (API 24–29) AFTER explicit in-app user confirmation.
+     * On Android 10 (API 29), surfaces RecoverableSecurityException as a system consent IntentSender.
+     */
+    suspend fun deletePhotosLegacy(photos: List<PhotoItem>): LegacyDeleteResult =
+        withContext(Dispatchers.IO) {
+            val deletedIds = mutableSetOf<Long>()
+            var failedCount = 0
+
+            for (photo in photos) {
+                try {
+                    val rows = contentResolver.delete(photo.contentUri, null, null)
+                    if (rows > 0 || !uriExists(photo.contentUri)) {
+                        deletedIds.add(photo.id)
+                    } else {
+                        failedCount++
+                    }
+                } catch (securityException: SecurityException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        securityException is RecoverableSecurityException
+                    ) {
+                        return@withContext LegacyDeleteResult.NeedsConsent(
+                            intentSender = securityException.userAction.actionIntent.intentSender,
+                            targetPhotoId = photo.id,
+                            deletedIdsSoFar = deletedIds
+                        )
+                    } else {
+                        failedCount++
+                    }
+                } catch (_: Exception) {
+                    failedCount++
+                }
+            }
+
+            LegacyDeleteResult.Completed(deletedIds = deletedIds, failedCount = failedCount)
+        }
+
+    private fun uriExists(uri: android.net.Uri): Boolean {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Images.Media._ID),
+                null,
+                null,
+                null
+            )?.use { it.moveToFirst() } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+}

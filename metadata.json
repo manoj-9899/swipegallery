@@ -1,0 +1,6 @@
+{
+  "name": "SwipeGallery",
+  "description": "Minimal native Android photo-cleanup app with smooth swipe gestures, persistent deletion queue, and safe MediaStore Trash confirmation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

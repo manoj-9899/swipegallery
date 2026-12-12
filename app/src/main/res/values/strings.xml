@@ -1,0 +1,83 @@
+<resources>
+    <string name="app_name">SwipeGallery</string>
+
+    <!-- Home Screen -->
+    <string name="home_eyebrow">CURATE YOUR ROLL</string>
+    <string name="home_headline">One photo at a time.</string>
+    <string name="home_subtitle">Swipe right to keep memories, swipe left to queue clutter for Trash. Nothing is removed until you confirm.</string>
+    <string name="home_photo_count_label">Photos in library</string>
+    <string name="home_selected_photo_count_label">Selected photos available</string>
+    <string name="home_loading_photos">Scanning library…</string>
+    <string name="home_start_cleaning">Start Cleaning</string>
+    <string name="home_resume_cleaning">Resume Cleaning</string>
+    <string name="home_review_queue_action">Review Queue (%1$d)</string>
+    <string name="home_grant_access_button">Allow Photo Access</string>
+    <string name="home_open_settings_button">Open App Settings</string>
+    <string name="home_manage_access_button">Manage Photo Access</string>
+    <string name="home_refresh_gallery">Refresh</string>
+    <string name="home_queue_banner_title">%1$d queued for Trash</string>
+    <string name="home_queue_banner_subtitle">%1$s ready to reclaim · %2$d reviewed</string>
+    <string name="home_all_reviewed_title">All caught up</string>
+    <string name="home_all_reviewed_subtitle">Every photo in your library has been reviewed.</string>
+    <string name="home_start_fresh_button">Review Again</string>
+    <string name="home_empty_title">No photos found</string>
+    <string name="home_empty_subtitle">Your gallery currently has no photos to clean. Take or add a photo and tap refresh.</string>
+    <string name="home_permission_denied_title">Photo access needed</string>
+    <string name="home_permission_denied_subtitle">SwipeGallery reads photos locally on your device to let you review and safely move unwanted shots to Trash.</string>
+    <string name="home_permission_permanent_subtitle">Photo access was turned off. Enable Photos permission in Android Settings to begin cleaning.</string>
+    <string name="home_error_loading">Could not load your photo library. Please try again.</string>
+
+    <!-- Review Screen -->
+    <string name="review_back_cd">Back to Home</string>
+    <string name="review_progress_format">%1$d / %2$d</string>
+    <string name="review_finish_button">Finish</string>
+    <string name="review_finish_with_count">Finish (%1$d)</string>
+    <string name="review_stamp_keep">KEEP</string>
+    <string name="review_stamp_trash">TRASH</string>
+    <string name="review_action_trash">Trash</string>
+    <string name="review_action_undo">Undo</string>
+    <string name="review_action_keep">Keep</string>
+    <string name="review_hint_swipe">Swipe left to trash · right to keep</string>
+    <string name="review_photo_cd">Photo taken %1$s</string>
+    <string name="review_photo_error">Unable to preview photo</string>
+    <string name="review_queued_indicator">%1$d in Trash queue</string>
+
+    <!-- Summary Screen -->
+    <string name="summary_back_cd">Back</string>
+    <string name="summary_eyebrow">SESSION SUMMARY</string>
+    <string name="summary_title">Ready to clean</string>
+    <string name="summary_title_nothing_to_delete">All photos kept</string>
+    <string name="summary_title_completed">Library tidied</string>
+    <string name="summary_metric_kept">Kept</string>
+    <string name="summary_metric_trash">To Trash</string>
+    <string name="summary_metric_storage">Space to free</string>
+    <string name="summary_metric_freed">Space freed</string>
+    <string name="summary_grid_heading">Selected for Trash</string>
+    <string name="summary_grid_hint">Tap any photo to keep it instead</string>
+    <string name="summary_unmark_photo_cd">Keep photo instead of trashing</string>
+    <string name="summary_confirm_trash_cta">Move %1$d Photos to Trash</string>
+    <string name="summary_confirm_trash_cta_single">Move 1 Photo to Trash</string>
+    <string name="summary_confirm_delete_legacy_cta">Delete %1$d Photos</string>
+    <string name="summary_confirm_delete_legacy_cta_single">Delete 1 Photo</string>
+    <string name="summary_trash_note">Photos stay recoverable in your device Trash for 30 days.</string>
+    <string name="summary_legacy_delete_note">Android will ask for confirmation before removing these photos.</string>
+    <string name="summary_nothing_queued_body">You didn\'t mark any photos for removal in this session.</string>
+    <string name="summary_continue_cleaning">Continue Cleaning (%1$d left)</string>
+    <string name="summary_back_home">Back to Home</string>
+    <string name="summary_start_new_session">Review Again</string>
+    <string name="summary_completed_body_plural">Moved %1$d photos to Trash and freed approximately %2$s.</string>
+    <string name="summary_completed_body_single">Moved 1 photo to Trash and freed approximately %1$s.</string>
+    <string name="summary_completed_legacy_body">Removed %1$d photos and freed approximately %2$s.</string>
+    <string name="summary_cancelled_banner">Deletion cancelled. Your Trash queue is unchanged.</string>
+    <string name="summary_error_banner">Some photos could not be removed. Please try again.</string>
+    <string name="summary_deleting_progress">Requesting permission…</string>
+
+    <!-- Confirmation Dialog -->
+    <string name="dialog_confirm_title_trash">Move to Trash?</string>
+    <string name="dialog_confirm_title_legacy">Delete selected photos?</string>
+    <string name="dialog_confirm_body_trash">Move %1$d photo(s) (%2$s) to your device Trash? You can recover them for 30 days from your system Gallery app.</string>
+    <string name="dialog_confirm_body_legacy">Permanently delete %1$d photo(s) (%2$s) from your device? This action cannot be undone.</string>
+    <string name="dialog_confirm_positive_trash">Move to Trash</string>
+    <string name="dialog_confirm_positive_legacy">Delete</string>
+    <string name="dialog_confirm_cancel">Cancel</string>
+</resources>
