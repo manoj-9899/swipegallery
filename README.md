@@ -9,6 +9,7 @@
 An open-source, offline-only Android photo cleanup app built with Kotlin, Jetpack Compose, and Android `MediaStore` — with zero accounts, zero network permissions, and explicit confirmation before anything is removed.
 
 ![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B%20%28API%2024%E2%80%9336%29-3DDC84?style=flat-square&logo=android&logoColor=white)
+![Release](https://img.shields.io/badge/Release-v1.0.0-16A34A?style=flat-square&logo=github)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
 ![Architecture](https://img.shields.io/badge/Architecture-MVVM-1F2937?style=flat-square)
@@ -17,7 +18,16 @@ An open-source, offline-only Android photo cleanup app built with Kotlin, Jetpac
 
 </div>
 
-> **Pre-Release Status:** SwipeGallery is preparing for its first public `v1.0` release. **No official signed APK binary has been published yet** — GitHub Releases will be the first binary distribution channel once real-device compatibility testing is complete, with Google Play planned later.
+### Download SwipeGallery (`v1.0.0`)
+
+| | Details |
+| --- | --- |
+| **Latest Release** | [**SwipeGallery v1.0.0**](https://github.com/manoj-9899/swipegallery/releases/tag/v1.0.0) (Android 7.0+ / API 24–36) |
+| **Direct APK** | [**Download `SwipeGallery-v1.0.0.apk`**](https://github.com/manoj-9899/swipegallery/releases/download/v1.0.0/SwipeGallery-v1.0.0.apk) |
+| **Checksum** | [`SHA256SUMS.txt`](https://github.com/manoj-9899/swipegallery/releases/download/v1.0.0/SHA256SUMS.txt) |
+| **All Releases** | [GitHub Releases](https://github.com/manoj-9899/swipegallery/releases) |
+
+See [Download & Installation](#download--installation) below for step-by-step Android installation and SHA-256 verification instructions. Google Play distribution is not available yet.
 
 ---
 
@@ -75,16 +85,31 @@ Most phone galleries accumulate thousands of duplicates, blurry shots, receipts,
 
 ## Download & Installation
 
-### For Android Users
+### For Android Users (`v1.0.0`)
 
-> **No public APK release is available yet.**
-> Official signed APKs are not published yet while real-device verification across Android versions is pending. Once ready, signed release APKs (`app-release.apk`) will be published on this repository's **GitHub Releases** page (followed later by Google Play).
+The current public release is [**SwipeGallery v1.0.0**](https://github.com/manoj-9899/swipegallery/releases/tag/v1.0.0) for **Android 7.0+ (API 24–36)**, distributed through [GitHub Releases](https://github.com/manoj-9899/swipegallery/releases) (Google Play is not available yet):
 
-When the first signed APK release is published, installation on Android will require downloading `app-release.apk` from GitHub Releases and allowing APK installation from your browser or file manager when prompted by Android.
+1. Download [**`SwipeGallery-v1.0.0.apk`**](https://github.com/manoj-9899/swipegallery/releases/download/v1.0.0/SwipeGallery-v1.0.0.apk) (and optionally [`SHA256SUMS.txt`](https://github.com/manoj-9899/swipegallery/releases/download/v1.0.0/SHA256SUMS.txt) to verify integrity).
+2. Open the downloaded `.apk` file from your browser downloads or file manager.
+3. If Android prompts you, allow app installation from that source in your device settings.
+4. Confirm and install SwipeGallery.
+5. Open SwipeGallery and grant the requested photo permission so the app can display your local albums.
+
+> **Security note:** Download SwipeGallery APKs only from the official [manoj-9899/swipegallery GitHub Releases](https://github.com/manoj-9899/swipegallery/releases) page.
+
+#### Verify APK Checksum (Linux)
+
+Download both `SwipeGallery-v1.0.0.apk` and `SHA256SUMS.txt` into the same directory, then run:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+Confirm that `SwipeGallery-v1.0.0.apk: OK` is printed before transferring or installing the APK.
 
 ### For Developers
 
-Developers and testers can build and install a debug build directly from source today using Android Studio or Gradle — see [Build from Source](#build-from-source) below (`./gradlew assembleDebug` followed by `adb install -r app/build/outputs/apk/debug/app-debug.apk`).
+Developers and testers who prefer to compile from source can build and install a debug APK using Android Studio or Gradle — see [Build from Source](#build-from-source) below (`./gradlew assembleDebug` followed by `adb install -r app/build/outputs/apk/debug/app-debug.apk`).
 
 ---
 
@@ -115,16 +140,7 @@ Read the full privacy details in [`PRIVACY.md`](PRIVACY.md).
 
 ## Screenshots
 
-> **Screenshots Pending:** No verified app screenshots are committed to the repository yet. Real-device captures across core screens will be added here before the first public binary release.
-
-Planned captures:
-
-| Screen | What It Shows |
-| --- | --- |
-| **Home & Permission State** | Minimal editorial overview, permission/partial-access controls, album count, and session resume state |
-| **Source Album Selection** | Dynamic `BUCKET_ID` album list with thumbnails, photo counts, and bulk selection controls |
-| **Swipe Review Deck** | Full-frame uncropped photo presentation with Keep / Delete swipe overlays, Undo, and session progress |
-| **Deletion Summary & Confirmation** | Kept/queued metrics, space to reclaim, tappable thumbnail grid to unmark photos, and explicit confirmation dialog |
+> App screenshots are not included in the repository yet and will be added later.
 
 ---
 
@@ -210,10 +226,14 @@ Signed output path: `app/build/outputs/apk/release/app-release.apk`.
 
 ```text
 swipegallery/
+├── .github/                                 # Issue forms, PR template & Android CI
+├── CHANGELOG.md                             # Version history
+├── CONTRIBUTING.md                          # Contributor workflow & safety rules
 ├── LICENSE                                  # Apache License 2.0
 ├── LICENSES/OFL-1.1.txt                     # SIL Open Font License 1.1
 ├── PRIVACY.md                               # Local-only privacy policy & permissions
 ├── README.md
+├── SECURITY.md                              # Vulnerability reporting policy
 ├── THIRD_PARTY_LICENSES.md                  # Dependency & font attributions
 ├── build.gradle.kts
 ├── gradle/
@@ -267,25 +287,29 @@ swipegallery/
 
 ## Contributing
 
-Contributions, bug reports, and real-device compatibility feedback (especially OEM `MediaStore` Trash and consent behaviors across Android 7–16 devices) are welcome!
+Contributions, bug reports, feature suggestions, and Android-device compatibility feedback are welcome!
 
-- Dedicated contribution guidelines (`CONTRIBUTING.md`) are currently being prepared.
-- In the meantime, please open an issue on [GitHub Issues](https://github.com/manoj-9899/swipegallery/issues) to report bugs, share device test results, or propose changes before opening large pull requests.
+- Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for local setup, coding expectations, privacy/deletion-safety rules, and the PR checklist.
+- Report bugs or propose features through [GitHub Issues](https://github.com/manoj-9899/swipegallery/issues).
+- Submit changes via [Pull Requests](https://github.com/manoj-9899/swipegallery/pulls) after running `./gradlew testDebugUnitTest` and `./gradlew assembleDebug` locally.
 
 ---
 
 ## Roadmap
 
 ### Completed
-- **Phase 1 — Open-Source & Build Readiness:** Migrated namespace to `com.manoj.swipegallery`, removed AI Studio / Google Services / unused artifacts, added Apache 2.0 & font attributions, configured credential-free debug builds and conditional release signing.
-- **Phase 2 — Reliability & Data Safety (Tasks 1–9):** Safe null-cursor reconciliation, deletion re-entrancy & Back protection, partial deletion & cancellation reporting, API 24–28 `WRITE_EXTERNAL_STORAGE` scoping, process-death pending recovery, refresh serialization & stale-state guards, permission revocation & DataStore corruption/write hardening, backup exclusions, privacy-safe `SafeLogger`, sanitized UI errors, and `rememberSaveable` confirmation dialogs.
-- **Phase 3 — Audit & Verification:** Passed 63 JVM/Robolectric unit & Compose UI tests (`0 failed`, `0 skipped`) and verified debug/unsigned-release APK builds and manifest packaging.
+- **Open-Source Repository Publication:** Migrated namespace to `com.manoj.swipegallery`, added Apache 2.0 & font attributions, hardened `.gitignore` and build signing, and published the clean codebase to `main`.
+- **Reliability & Data-Safety Hardening:** Safe `MediaStore` null-cursor reconciliation, deletion re-entrancy & Back guards, partial deletion & cancellation visibility, API 24–28 `WRITE_EXTERNAL_STORAGE` scoping, process-death pending recovery, refresh serialization, permission revocation & DataStore hardening, backup exclusions, privacy-safe `SafeLogger`, and `rememberSaveable` confirmation dialogs.
+- **CI Configuration & Verification:** Configured GitHub Actions [Android CI](.github/workflows/android-ci.yml) and verified all 63 JVM/Robolectric unit and Compose UI tests (`0 failed`, `0 skipped`).
+- **Physical-Device Core Workflow Testing:** Verified core swipe, album selection, and deletion workflows on physical Android hardware.
+- **Signed APK Publication on GitHub Releases:** Published signed release [`v1.0.0`](https://github.com/manoj-9899/swipegallery/releases/tag/v1.0.0) with `SHA256SUMS.txt`.
 
-### Planned
-- **Public GitHub Source Release:** Commit and publish the prepared codebase cleanly on `main`.
-- **Real-Device Compatibility Testing:** Verify physical-device & emulator behavior across API 24–28, API 29, API 30–32, API 33, and API 34+ OEMs.
-- **First Signed GitHub APK Release:** Publish a verified, signed `v1.0` APK with SHA-256 checksums on GitHub Releases and add real app screenshots.
-- **Google Play Preparation:** Evaluate R8 minification, verify signed `.aab` bundle builds, complete Play Store listing/Data Safety declarations, and publish to Google Play.
+### Future Work
+- **Additional Android-Version & OEM Compatibility Testing:** Expand runtime verification across Android 7–13 and additional OEM MediaStore implementations.
+- **Android 14 Partial-Photo-Access Verification:** Complete dedicated real-device validation of `READ_MEDIA_VISUAL_USER_SELECTED` selection and re-selection flows.
+- **Screenshot Documentation:** Capture and commit verified app screenshots to the repository.
+- **R8 / Minification Evaluation:** Test R8 code shrinking (`isMinifyEnabled`) and Keep rules for smaller release artifacts.
+- **Google Play Preparation & Distribution:** Verify signed `.aab` builds, complete Play Console Data Safety / store listing assets, and publish to Google Play.
 
 ---
 
