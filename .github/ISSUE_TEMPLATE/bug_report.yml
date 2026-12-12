@@ -1,0 +1,101 @@
+name: Bug Report
+description: Report a bug, crash, or MediaStore deletion/permission issue in SwipeGallery.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **SwipeGallery**.
+
+        **Privacy & Safety Warning:**
+        - **Never upload personal photos, screenshots of private media, credentials, or keystores.**
+        - **Never paste `content://` URIs, MediaStore `_ID`s, filenames, album names, file paths, or unredacted logs.**
+        - For security or data-safety vulnerabilities that should remain private, follow `SECURITY.md` instead of opening a public issue.
+
+  - type: input
+    id: app_version
+    attributes:
+      label: App Version / Commit
+      description: Version name/code (e.g., 1.0 pre-release) or Git commit hash if built from source.
+      placeholder: "e.g. 1.0 (debug build from main)"
+    validations:
+      required: true
+
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version
+      description: Android OS version and API level if known.
+      placeholder: "e.g. Android 14 (API 34)"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device Manufacturer & Model
+      description: Hardware model or emulator profile (OEM MediaStore behavior matters).
+      placeholder: "e.g. Google Pixel 7, Samsung Galaxy A54, or Emulator"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: permission_state
+    attributes:
+      label: Photo Permission State
+      description: Permission level granted when the issue occurred.
+      options:
+        - Full photo access
+        - Partial / Selected Photos access (Android 14+)
+        - Denied / Permanently denied
+        - Legacy storage permission (Android 7–9)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps to trigger the issue.
+      placeholder: |
+        1. Open SwipeGallery and grant ...
+        2. Select albums ...
+        3. Swipe left / tap Delete ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Logs (Optional)
+      description: Paste only sanitized `SafeLogger` (`SwipeGallery` tag) events or redacted stack traces with all URIs, photo names, paths, and MediaStore IDs removed.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy_confirmation
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I confirm this report contains no personal photos, private filenames, content URIs, MediaStore IDs, credentials, or unredacted logs.
+          required: true

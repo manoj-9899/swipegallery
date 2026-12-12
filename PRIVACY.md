@@ -20,11 +20,12 @@ Specifically, SwipeGallery does **not**:
 
 ## 2. Permissions Used
 
-SwipeGallery requests only the storage/media permissions required by Android to read your local photo gallery via `MediaStore`:
+SwipeGallery requests only the storage and media permissions required by Android to read your local photo gallery and remove photos you explicitly confirm via `MediaStore`:
 
 - **`READ_MEDIA_IMAGES`** (Android 13 / API 33 and above): Allows the app to list and display image files and photo albums stored on your device.
 - **`READ_MEDIA_VISUAL_USER_SELECTED`** (Android 14 / API 34 and above): Supports Android's partial photo access mode so you can grant access only to selected photos if preferred.
 - **`READ_EXTERNAL_STORAGE`** (Android 7.0–12 / API 24–32 only, declared with `android:maxSdkVersion="32"`): Allows the app to list and display device photos on Android versions prior to Android 13.
+- **`WRITE_EXTERNAL_STORAGE`** (Android 7.0–9 / API 24–28 only, declared with `android:maxSdkVersion="28"`): Required on pre-scoped-storage Android versions only so `ContentResolver.delete()` can remove photos after you explicitly confirm deletion in the app. Not requested on Android 10 (API 29) or newer.
 
 SwipeGallery queries only images (`MediaStore.Images.Media`) and excludes videos.
 
@@ -48,7 +49,7 @@ SwipeGallery stores minimal app state locally using Jetpack DataStore Preference
 
 This data contains only local MediaStore identifiers and preferences—no photo copies are stored by SwipeGallery.
 
-**Android Auto Backup note:** `android:allowBackup="true"` is currently enabled in `AndroidManifest.xml` with default rules (`backup_rules.xml` and `data_extraction_rules.xml`). Depending on your Android device settings, Android's system backup may include local app preference files (such as DataStore preferences containing local MediaStore IDs). Your actual photos are never backed up by SwipeGallery.
+**Android Auto Backup note:** `android:allowBackup="false"` is set in `AndroidManifest.xml`, and SwipeGallery's DataStore preferences directory is explicitly excluded from both cloud backups and device-to-device transfers in `backup_rules.xml` and `data_extraction_rules.xml` because MediaStore identifiers are device-specific. Your local session state and photos are never backed up or transferred by SwipeGallery.
 
 ---
 
@@ -62,4 +63,4 @@ SwipeGallery uses only open-source AndroidX, Jetpack Compose, Kotlin Coroutines,
 
 Because SwipeGallery is open source, you can inspect `app/src/main/AndroidManifest.xml` and the full Kotlin source code under `app/src/main/java/com/manoj/swipegallery/` to verify every claim in this policy.
 
-If you have questions or privacy concerns, please open an issue in the SwipeGallery GitHub repository.
+If you have questions or privacy concerns, please open an issue in the [SwipeGallery GitHub Issues](https://github.com/manoj-9899/swipegallery/issues) tracker.
