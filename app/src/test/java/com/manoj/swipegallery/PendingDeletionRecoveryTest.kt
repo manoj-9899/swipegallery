@@ -101,6 +101,12 @@ class PendingDeletionRecoveryTest {
             val viewModel = createLoadedViewModel(listOf(photo1, photo2))
             viewModel.recordDecision(photo1.id, SwipeDecision.DELETE)
             viewModel.recordDecision(photo2.id, SwipeDecision.DELETE)
+            awaitHistoryPersisted(
+                listOf(
+                    SwipeRecord(photo1.id, SwipeDecision.DELETE),
+                    SwipeRecord(photo2.id, SwipeDecision.DELETE)
+                )
+            )
 
             viewModel.confirmAndStartDeletion()
             awaitState(viewModel) { it.pendingConsentRequest != null }
@@ -141,6 +147,12 @@ class PendingDeletionRecoveryTest {
         val firstVm = createLoadedViewModel(listOf(photo1, photo2, photo3))
         firstVm.recordDecision(photo1.id, SwipeDecision.DELETE)
         firstVm.recordDecision(photo2.id, SwipeDecision.DELETE)
+        awaitHistoryPersisted(
+            listOf(
+                SwipeRecord(photo1.id, SwipeDecision.DELETE),
+                SwipeRecord(photo2.id, SwipeDecision.DELETE)
+            )
+        )
         firstVm.confirmAndStartDeletion()
         awaitState(firstVm) { it.pendingConsentRequest != null }
 
@@ -173,6 +185,12 @@ class PendingDeletionRecoveryTest {
             val firstVm = createLoadedViewModel(listOf(photo1, photo2, photo3))
             firstVm.recordDecision(photo1.id, SwipeDecision.DELETE)
             firstVm.recordDecision(photo2.id, SwipeDecision.DELETE)
+            awaitHistoryPersisted(
+                listOf(
+                    SwipeRecord(photo1.id, SwipeDecision.DELETE),
+                    SwipeRecord(photo2.id, SwipeDecision.DELETE)
+                )
+            )
             firstVm.confirmAndStartDeletion()
             awaitState(firstVm) { it.pendingConsentRequest != null }
 
@@ -206,6 +224,12 @@ class PendingDeletionRecoveryTest {
             val firstVm = createLoadedViewModel(listOf(photo1, photo2, photo3))
             firstVm.recordDecision(photo1.id, SwipeDecision.DELETE)
             firstVm.recordDecision(photo2.id, SwipeDecision.DELETE)
+            awaitHistoryPersisted(
+                listOf(
+                    SwipeRecord(photo1.id, SwipeDecision.DELETE),
+                    SwipeRecord(photo2.id, SwipeDecision.DELETE)
+                )
+            )
 
             repository.deleteLegacyAction = {
                 LegacyDeleteResult.NeedsConsent(
@@ -306,6 +330,12 @@ class PendingDeletionRecoveryTest {
         predicate: (GalleryUiState) -> Boolean
     ): GalleryUiState = withTimeout(5_000) {
         viewModel.uiState.first(predicate)
+    }
+
+    private suspend fun awaitHistoryPersisted(expected: List<SwipeRecord>) {
+        withTimeout(5_000) {
+            sessionStore.historyFlow.first { it == expected }
+        }
     }
 
     private fun dummyIntentSender(): IntentSender = PendingIntent.getActivity(

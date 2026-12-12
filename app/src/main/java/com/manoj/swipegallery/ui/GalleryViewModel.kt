@@ -536,7 +536,9 @@ class GalleryViewModel internal constructor(
                             stage = PendingDeletionStage.AWAITING_TRASH_CONSENT,
                             createdAtEpochMillis = System.currentTimeMillis()
                         )
-                        sessionStore.savePendingDeletion(record)
+                        statePersistenceMutex.withLock {
+                            sessionStore.savePendingDeletion(record)
+                        }
                         activePendingOperation = record
                         pendingDeletionTargets = prep.requestedTargets
                         pendingPreMissingIds = preMissingIdSet
@@ -576,7 +578,9 @@ class GalleryViewModel internal constructor(
                         stage = PendingDeletionStage.LEGACY_BATCH_IN_PROGRESS,
                         createdAtEpochMillis = System.currentTimeMillis()
                     )
-                    sessionStore.savePendingDeletion(record)
+                    statePersistenceMutex.withLock {
+                        sessionStore.savePendingDeletion(record)
+                    }
                     activePendingOperation = record
                     legacyAttemptedTargets = targets
                     legacyAccumulatedDeletedIds = mutableSetOf()
