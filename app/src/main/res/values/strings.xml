@@ -22,6 +22,8 @@
     <string name="home_start_fresh_button">Review Again</string>
     <string name="home_empty_title">No photos found</string>
     <string name="home_empty_subtitle">Your gallery currently has no photos to clean. Take or add a photo and tap refresh.</string>
+    <string name="home_partial_empty_title">No selected photos accessible</string>
+    <string name="home_partial_empty_subtitle">You granted limited photo access with no photos currently selected. Tap Manage Photo Access to choose photos.</string>
     <string name="home_permission_denied_title">Photo access needed</string>
     <string name="home_permission_denied_subtitle">SwipeGallery reads photos locally on your device to let you review and safely move unwanted shots to Trash.</string>
     <string name="home_permission_permanent_subtitle">Photo access was turned off. Enable Photos permission in Android Settings to begin cleaning.</string>
@@ -95,6 +97,16 @@
     <string name="summary_completed_body_single">Moved 1 photo to Trash and freed approximately %1$s.</string>
     <string name="summary_completed_legacy_body">Removed %1$d photos and freed approximately %2$s.</string>
     <string name="summary_cancelled_banner">Deletion cancelled. Your Trash queue is unchanged.</string>
+    <string name="summary_cancelled_external_banner">Deletion cancelled. %1$d photo(s) were already removed outside the app; %2$d remain in your queue.</string>
+    <string name="summary_cancelled_reconcile_failed_banner">Deletion cancelled, and the gallery could not be verified. Your queue was preserved.</string>
+    <string name="summary_partial_trash_banner">Moved %1$d photo(s) to Trash (%2$s). %3$d photo(s) remain in your queue.</string>
+    <string name="summary_partial_legacy_banner">Removed %1$d photo(s) (%2$s). %3$d photo(s) remain in your queue.</string>
+    <string name="summary_partial_cancelled_banner">Cancelled remaining items. %1$d photo(s) removed (%2$s); %3$d remain in your queue.</string>
+    <string name="summary_partial_reconcile_failed_banner">Removed %1$d photo(s) (%2$s), but %3$d could not be verified. Refresh before retrying.</string>
+    <string name="summary_recovered_pending_banner">Previous deletion was interrupted. %1$d photo(s) remain in your queue for confirmation.</string>
+    <string name="summary_recovered_missing_banner">Previous deletion was interrupted. %1$d photo(s) remain in your queue and %2$d are no longer present in MediaStore.</string>
+    <string name="summary_recovered_confirmed_banner">Previous deletion was interrupted after removing %1$d photo(s). %2$d remain in your queue.</string>
+    <string name="summary_recovered_all_gone_banner">Previous deletion was interrupted; targeted photos are no longer present in MediaStore.</string>
     <string name="summary_error_banner">Some photos could not be removed. Please try again.</string>
     <string name="summary_deleting_progress">Requesting permission…</string>
 

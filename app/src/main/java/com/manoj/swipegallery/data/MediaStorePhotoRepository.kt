@@ -22,11 +22,25 @@ sealed interface LegacyDeleteResult {
     ) : LegacyDeleteResult
 }
 
+data class TrashConsentPreparation(
+    val intentSender: IntentSender?,
+    val requestedTargets: List<PhotoItem>,
+    val alreadyMissingTargets: List<PhotoItem>
+)
+
+/**
+ * Thrown when Android MediaStore fails to provide a query cursor (distinct from an empty gallery).
+ */
+class MediaStoreQueryException(
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
+
 /**
  * Repository wrapping Android MediaStore queries, dynamic album grouping via BUCKET_ID,
  * and supported consent-based Trash/Delete APIs.
  */
-class MediaStorePhotoRepository(context: Context) {
+open class MediaStorePhotoRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val contentResolver: ContentResolver = appContext.contentResolver
@@ -35,7 +49,7 @@ class MediaStorePhotoRepository(context: Context) {
      * Queries local device photos (strictly excluding videos, trashed, and pending items)
      * in deterministic reverse chronological order (newest first), deduplicated by MediaStore _ID.
      */
-    suspend fun loadPhotos(): List<PhotoItem> = withContext(Dispatchers.IO) {
+    open suspend fun loadPhotos(): List<PhotoItem> = withContext(Dispatchers.IO) {
         val photos = ArrayList<PhotoItem>()
         val seenIds = HashSet<Long>()
         val fallbackAlbumName = appContext.getString(R.string.albums_fallback_name)
@@ -72,13 +86,24 @@ class MediaStorePhotoRepository(context: Context) {
 
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
 
-        contentResolver.query(
-            collection,
-            projection,
-            selection,
-            null,
-            sortOrder
-        )?.use { cursor ->
+        val cursor = try {
+            contentResolver.query(
+                collection,
+                projection,
+                selection,
+                null,
+                sortOrder
+            )
+        } catch (e: Exception) {
+            SafeLogger.error("mediastore_query_failed", mapOf("error" to e))
+            throw e
+        }
+        if (cursor == null) {
+            SafeLogger.error("mediastore_query_null_cursor")
+            throw MediaStoreQueryException("MediaStore query returned a null cursor.")
+        }
+
+        cursor.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
             val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
             val dateTakenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
@@ -209,27 +234,72 @@ class MediaStorePhotoRepository(context: Context) {
     }
 
     /**
+     * Builds an Android 11+ (API 30+) MediaStore Trash consent request for the provided photos,
+     * distinguishing live URIs sent for Trash consent from items already missing in MediaStore.
+     */
+    open suspend fun prepareTrashConsentRequest(photos: List<PhotoItem>): TrashConsentPreparation =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || photos.isEmpty()) {
+                return@withContext TrashConsentPreparation(
+                    intentSender = null,
+                    requestedTargets = emptyList(),
+                    alreadyMissingTargets = emptyList()
+                )
+            }
+            val presentTargets = ArrayList<PhotoItem>(photos.size)
+            val missingTargets = ArrayList<PhotoItem>()
+            for (photo in photos) {
+                if (uriExists(photo.contentUri)) {
+                    presentTargets.add(photo)
+                } else {
+                    missingTargets.add(photo)
+                }
+            }
+            if (presentTargets.isEmpty()) {
+                return@withContext TrashConsentPreparation(
+                    intentSender = null,
+                    requestedTargets = emptyList(),
+                    alreadyMissingTargets = missingTargets
+                )
+            }
+            val sender = MediaStore.createTrashRequest(
+                contentResolver,
+                presentTargets.map { it.contentUri },
+                true
+            ).intentSender
+            TrashConsentPreparation(
+                intentSender = sender,
+                requestedTargets = presentTargets,
+                alreadyMissingTargets = missingTargets
+            )
+        }
+
+    /**
      * Builds an Android 11+ (API 30+) MediaStore Trash consent request for the provided photos.
      * Filters to URIs that still exist in MediaStore to prevent IllegalArgumentException.
      */
-    suspend fun createTrashConsentRequest(photos: List<PhotoItem>): IntentSender? =
-        withContext(Dispatchers.IO) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || photos.isEmpty()) {
-                return@withContext null
-            }
-            val validUris = photos.map { it.contentUri }.filter { uriExists(it) }
-            if (validUris.isEmpty()) {
-                return@withContext null
-            }
-            MediaStore.createTrashRequest(contentResolver, validUris, true).intentSender
-        }
+    open suspend fun createTrashConsentRequest(photos: List<PhotoItem>): IntentSender? =
+        prepareTrashConsentRequest(photos).intentSender
 
     /**
      * Deletes photos on Android 7–10 (API 24–29) AFTER explicit in-app user confirmation.
      * On Android 10 (API 29), surfaces RecoverableSecurityException as a system consent IntentSender.
      */
-    suspend fun deletePhotosLegacy(photos: List<PhotoItem>): LegacyDeleteResult =
+    open suspend fun deletePhotosLegacy(photos: List<PhotoItem>): LegacyDeleteResult =
         withContext(Dispatchers.IO) {
+            if (photos.isEmpty()) {
+                return@withContext LegacyDeleteResult.Completed(deletedIds = emptySet(), failedCount = 0)
+            }
+            if (!PhotoPermissionHelper.hasLegacyWriteStoragePermission(appContext)) {
+                SafeLogger.warn(
+                    "legacy_delete_missing_write_permission",
+                    mapOf("targetCount" to photos.size)
+                )
+                return@withContext LegacyDeleteResult.Completed(
+                    deletedIds = emptySet(),
+                    failedCount = photos.size
+                )
+            }
             val deletedIds = mutableSetOf<Long>()
             var failedCount = 0
 
@@ -251,9 +321,14 @@ class MediaStorePhotoRepository(context: Context) {
                             deletedIdsSoFar = deletedIds
                         )
                     } else {
+                        SafeLogger.warn(
+                            "legacy_delete_security_exception",
+                            mapOf("error" to securityException)
+                        )
                         failedCount++
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    SafeLogger.error("legacy_delete_item_failed", mapOf("error" to e))
                     failedCount++
                 }
             }
@@ -270,7 +345,8 @@ class MediaStorePhotoRepository(context: Context) {
                 null,
                 null
             )?.use { it.moveToFirst() } ?: false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            SafeLogger.warn("mediastore_uri_exists_failed", mapOf("error" to e))
             false
         }
     }

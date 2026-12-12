@@ -1,5 +1,6 @@
 package com.manoj.swipegallery.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -57,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,7 +110,7 @@ fun SummaryScreen(
     val semantic = SwipeTheme.semantic
     val haptics = LocalHapticFeedback.current
     val reducedMotion = rememberReducedMotion()
-    var showConfirmDialog by remember { mutableStateOf(false) }
+    var showConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     // Smoothly animate counts & estimated storage as user unmarks photos
     val animatedKeptCount by animateIntAsState(
@@ -134,6 +136,19 @@ fun SummaryScreen(
 
     val outcome = uiState.deletionOutcome
     val isDeleting = outcome is DeletionOutcome.InProgress
+
+    LaunchedEffect(isDeleting) {
+        if (isDeleting) {
+            showConfirmDialog = false
+        }
+    }
+
+    BackHandler(enabled = isDeleting) {
+        // Prevent bypassing an active deletion or system consent flow with Back
+    }
+    BackHandler(enabled = outcome is DeletionOutcome.Success && uiState.deletionQueue.isEmpty()) {
+        onBack()
+    }
 
     Box(
         modifier = Modifier
@@ -179,7 +194,7 @@ fun SummaryScreen(
                 )
             }
 
-            if (outcome is DeletionOutcome.Success) {
+            if (outcome is DeletionOutcome.Success && uiState.deletionQueue.isEmpty()) {
                 DeletionSuccessView(
                     outcome = outcome,
                     remainingCount = uiState.unreviewedPhotos.size,
@@ -214,21 +229,95 @@ fun SummaryScreen(
 
                             Spacer(modifier = Modifier.height(20.dp))
 
-                            // Optional cancellation / error feedback banner
+                            // Optional cancellation / partial-completion / recovery / error feedback banner
+                            val isBannerVisible = outcome is DeletionOutcome.Cancelled ||
+                                outcome is DeletionOutcome.Error ||
+                                outcome is DeletionOutcome.Partial ||
+                                outcome is DeletionOutcome.Recovered
                             AnimatedVisibility(
-                                visible = outcome is DeletionOutcome.Cancelled || outcome is DeletionOutcome.Error,
+                                visible = isBannerVisible,
                                 enter = fadeIn(tween(SwipeMotion.DURATION_SHORT)),
                                 exit = fadeOut(tween(SwipeMotion.DURATION_MICRO))
                             ) {
                                 Column {
                                     val message = when (outcome) {
-                                        is DeletionOutcome.Cancelled -> stringResource(R.string.summary_cancelled_banner)
-                                        is DeletionOutcome.Error -> stringResource(R.string.summary_error_banner)
+                                        is DeletionOutcome.Cancelled -> when {
+                                            outcome.reconciliationFailed ->
+                                                stringResource(R.string.summary_cancelled_reconcile_failed_banner)
+                                            outcome.externallyRemovedCount > 0 ->
+                                                stringResource(
+                                                    R.string.summary_cancelled_external_banner,
+                                                    outcome.externallyRemovedCount,
+                                                    outcome.remainingCount
+                                                )
+                                            else -> stringResource(R.string.summary_cancelled_banner)
+                                        }
+                                        is DeletionOutcome.Partial -> {
+                                            val formattedFreed = FormatUtils.formatFileSize(outcome.freedBytes)
+                                            when {
+                                                outcome.reconciliationFailed ->
+                                                    stringResource(
+                                                        R.string.summary_partial_reconcile_failed_banner,
+                                                        outcome.deletedCount,
+                                                        formattedFreed,
+                                                        outcome.unknownCount.coerceAtLeast(outcome.remainingCount)
+                                                    )
+                                                outcome.wasCancelled ->
+                                                    stringResource(
+                                                        R.string.summary_partial_cancelled_banner,
+                                                        outcome.deletedCount,
+                                                        formattedFreed,
+                                                        outcome.remainingCount
+                                                    )
+                                                outcome.movedToTrash ->
+                                                    stringResource(
+                                                        R.string.summary_partial_trash_banner,
+                                                        outcome.deletedCount,
+                                                        formattedFreed,
+                                                        outcome.remainingCount
+                                                    )
+                                                else ->
+                                                    stringResource(
+                                                        R.string.summary_partial_legacy_banner,
+                                                        outcome.deletedCount,
+                                                        formattedFreed,
+                                                        outcome.remainingCount
+                                                    )
+                                            }
+                                        }
+                                        is DeletionOutcome.Recovered -> when {
+                                            outcome.confirmedDeletedCount > 0 ->
+                                                stringResource(
+                                                    R.string.summary_recovered_confirmed_banner,
+                                                    outcome.confirmedDeletedCount,
+                                                    outcome.remainingPendingCount
+                                                )
+                                            outcome.remainingPendingCount > 0 && outcome.noLongerPresentCount > 0 ->
+                                                stringResource(
+                                                    R.string.summary_recovered_missing_banner,
+                                                    outcome.remainingPendingCount,
+                                                    outcome.noLongerPresentCount
+                                                )
+                                            outcome.remainingPendingCount > 0 ->
+                                                stringResource(
+                                                    R.string.summary_recovered_pending_banner,
+                                                    outcome.remainingPendingCount
+                                                )
+                                            else ->
+                                                stringResource(R.string.summary_recovered_all_gone_banner)
+                                        }
+                                        is DeletionOutcome.Error -> resolveErrorBannerMessage(
+                                            rawMessage = outcome.message,
+                                            fallback = stringResource(R.string.summary_error_banner)
+                                        )
                                         else -> ""
                                     }
+                                    val isErrorBanner = outcome is DeletionOutcome.Error ||
+                                        (outcome is DeletionOutcome.Partial && outcome.reconciliationFailed) ||
+                                        (outcome is DeletionOutcome.Cancelled && outcome.reconciliationFailed)
                                     StatusBanner(
                                         message = message,
-                                        isError = outcome is DeletionOutcome.Error,
+                                        isError = isErrorBanner,
                                         onDismiss = onDismissBanner
                                     )
                                     Spacer(modifier = Modifier.height(16.dp))
@@ -349,7 +438,7 @@ fun SummaryScreen(
     }
 
     // Explicit in-app confirmation dialog before launching system MediaStore consent
-    if (showConfirmDialog && uiState.deletionQueue.isNotEmpty()) {
+    if (showConfirmDialog && uiState.deletionQueue.isNotEmpty() && !isDeleting) {
         val count = uiState.deletionQueue.size
         val isTrash = uiState.isTrashSupported
         AlertDialog(
@@ -412,6 +501,29 @@ fun SummaryScreen(
             }
         )
     }
+}
+
+private val TECHNICAL_ERROR_PATTERNS = listOf(
+    "\n",
+    "\r",
+    "Exception",
+    "Error:",
+    "content://",
+    "file://",
+    "/",
+    "java.",
+    "kotlin.",
+    "android.",
+    "androidx."
+)
+
+internal fun resolveErrorBannerMessage(rawMessage: String?, fallback: String): String {
+    val trimmed = rawMessage?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.length > 140) return fallback
+    if (TECHNICAL_ERROR_PATTERNS.any { trimmed.contains(it, ignoreCase = false) }) {
+        return fallback
+    }
+    return trimmed
 }
 
 @Composable

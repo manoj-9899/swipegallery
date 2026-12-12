@@ -1,19 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <!-- Exclude device-specific MediaStore IDs and session state stored in Jetpack DataStore -->
+        <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="datastore/swipe_gallery_session.preferences_pb" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <!-- Exclude device-specific MediaStore IDs from device-to-device migration -->
+        <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="datastore/swipe_gallery_session.preferences_pb" />
     </device-transfer>
-    -->
 </data-extraction-rules>

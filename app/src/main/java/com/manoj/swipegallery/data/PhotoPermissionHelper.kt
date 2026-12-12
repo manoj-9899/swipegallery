@@ -15,6 +15,17 @@ import com.manoj.swipegallery.data.model.PermissionAccessState
  */
 object PhotoPermissionHelper {
 
+    fun requiresLegacyWriteStoragePermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+
+    fun hasLegacyWriteStoragePermission(context: Context): Boolean {
+        if (!requiresLegacyWriteStoragePermission()) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun requiredPermissions(): Array<String> = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
             Manifest.permission.READ_MEDIA_IMAGES,
@@ -23,8 +34,12 @@ object PhotoPermissionHelper {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
             Manifest.permission.READ_MEDIA_IMAGES
         )
-        else -> arrayOf(
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> arrayOf(
             Manifest.permission.READ_EXTERNAL_STORAGE
+        )
+        else -> arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
     }
 
@@ -38,12 +53,12 @@ object PhotoPermissionHelper {
         activity: Activity?,
         hasRequestedOnce: Boolean
     ): PermissionAccessState {
-        val hasFullAccess = ContextCompat.checkSelfPermission(
+        val hasPrimaryRead = ContextCompat.checkSelfPermission(
             context,
             primaryPermission()
         ) == PackageManager.PERMISSION_GRANTED
 
-        if (hasFullAccess) {
+        if (hasPrimaryRead && hasLegacyWriteStoragePermission(context)) {
             return PermissionAccessState.GrantedFull
         }
 
@@ -62,7 +77,9 @@ object PhotoPermissionHelper {
         }
 
         val shouldShowRationale = activity != null &&
-            ActivityCompat.shouldShowRequestPermissionRationale(activity, primaryPermission())
+            requiredPermissions().any { permission ->
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+            }
 
         return if (shouldShowRationale) {
             PermissionAccessState.Denied

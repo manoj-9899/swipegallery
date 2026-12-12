@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.CancellationException
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +23,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -32,8 +34,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.manoj.swipegallery.data.PhotoPermissionHelper
+import com.manoj.swipegallery.data.SafeLogger
 import com.manoj.swipegallery.ui.GalleryViewModel
 import com.manoj.swipegallery.ui.screens.AlbumSelectionScreen
 import com.manoj.swipegallery.ui.screens.HomeScreen
@@ -64,22 +68,36 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SwipeGalleryApp(
+internal fun SwipeGalleryApp(
     activity: Activity,
-    viewModel: GalleryViewModel = viewModel()
+    viewModel: GalleryViewModel = viewModel(),
+    navController: androidx.navigation.NavHostController = rememberNavController()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
+
+    // Pop secondary routes back to Home if photo permissions are revoked while away
+    LaunchedEffect(uiState.permissionState, currentRoute) {
+        if (!uiState.permissionState.hasAnyAccess &&
+            currentRoute != null &&
+            currentRoute != ROUTE_HOME
+        ) {
+            navController.popBackStack(ROUTE_HOME, inclusive = false)
+        }
+    }
 
     var hasRequestedPermissionOnce by rememberSaveable { mutableStateOf(false) }
+    var skipNextResumePermissionSync by remember { mutableStateOf(false) }
 
     // Modern multi-permission launcher (supports Android 14+ Selected Photos Access)
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         hasRequestedPermissionOnce = true
+        skipNextResumePermissionSync = true
         val evaluated = PhotoPermissionHelper.evaluateState(
             context = context,
             activity = activity,
@@ -100,7 +118,14 @@ private fun SwipeGalleryApp(
     LaunchedEffect(pendingConsent) {
         if (pendingConsent != null) {
             viewModel.onConsentRequestLaunched()
-            consentLauncher.launch(pendingConsent)
+            try {
+                consentLauncher.launch(pendingConsent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SafeLogger.error("consent_launch_failed", mapOf("error" to e))
+                viewModel.onConsentLaunchFailed("Unable to open system confirmation dialog.")
+            }
         }
     }
 
@@ -108,6 +133,10 @@ private fun SwipeGalleryApp(
     DisposableEffect(lifecycleOwner, hasRequestedPermissionOnce) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                if (skipNextResumePermissionSync) {
+                    skipNextResumePermissionSync = false
+                    return@LifecycleEventObserver
+                }
                 val evaluated = PhotoPermissionHelper.evaluateState(
                     context = context,
                     activity = activity,
@@ -203,7 +232,8 @@ private fun SwipeGalleryApp(
                         viewModel.resetSession()
                         navController.navigate(ROUTE_REVIEW)
                     }
-                }
+                },
+                onDismissRecoveryBanner = { viewModel.dismissDeletionBanner() }
             )
         }
 

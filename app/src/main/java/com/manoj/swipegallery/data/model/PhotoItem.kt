@@ -55,11 +55,43 @@ sealed interface PermissionAccessState {
 sealed interface DeletionOutcome {
     data object Idle : DeletionOutcome
     data object InProgress : DeletionOutcome
+
     data class Success(
         val deletedCount: Int,
         val freedBytes: Long,
-        val movedToTrash: Boolean
+        val movedToTrash: Boolean,
+        val externallyRemovedCount: Int = 0
     ) : DeletionOutcome
-    data object Cancelled : DeletionOutcome
-    data class Error(val message: String) : DeletionOutcome
+
+    data class Partial(
+        val deletedCount: Int,
+        val freedBytes: Long,
+        val remainingCount: Int,
+        val unknownCount: Int = 0,
+        val externallyRemovedCount: Int = 0,
+        val movedToTrash: Boolean,
+        val wasCancelled: Boolean = false,
+        val reconciliationFailed: Boolean = false
+    ) : DeletionOutcome
+
+    data class Cancelled(
+        val remainingCount: Int = 0,
+        val externallyRemovedCount: Int = 0,
+        val unknownCount: Int = 0,
+        val reconciliationFailed: Boolean = false
+    ) : DeletionOutcome
+
+    data class Error(
+        val message: String,
+        val remainingCount: Int = 0,
+        val unknownCount: Int = 0,
+        val externallyRemovedCount: Int = 0,
+        val isReconciliationFailure: Boolean = false
+    ) : DeletionOutcome
+
+    data class Recovered(
+        val confirmedDeletedCount: Int,
+        val remainingPendingCount: Int,
+        val noLongerPresentCount: Int
+    ) : DeletionOutcome
 }

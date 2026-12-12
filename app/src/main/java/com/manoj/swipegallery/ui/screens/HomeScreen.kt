@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.manoj.swipegallery.R
 import com.manoj.swipegallery.data.FormatUtils
+import com.manoj.swipegallery.data.model.DeletionOutcome
 import com.manoj.swipegallery.data.model.PermissionAccessState
 import com.manoj.swipegallery.ui.GalleryUiState
 import com.manoj.swipegallery.ui.theme.SwipeMotion
@@ -73,7 +75,8 @@ fun HomeScreen(
     onOpenAlbumSelection: () -> Unit,
     onStartCleaning: () -> Unit,
     onOpenSummary: () -> Unit,
-    onResetAndStartFresh: () -> Unit
+    onResetAndStartFresh: () -> Unit,
+    onDismissRecoveryBanner: () -> Unit = {}
 ) {
     val semantic = SwipeTheme.semantic
 
@@ -167,6 +170,65 @@ fun HomeScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
+                val recoveredOutcome = uiState.deletionOutcome as? DeletionOutcome.Recovered
+                if (recoveredOutcome != null) {
+                    val recoveryText = when {
+                        recoveredOutcome.confirmedDeletedCount > 0 ->
+                            stringResource(
+                                R.string.summary_recovered_confirmed_banner,
+                                recoveredOutcome.confirmedDeletedCount,
+                                recoveredOutcome.remainingPendingCount
+                            )
+                        recoveredOutcome.remainingPendingCount > 0 && recoveredOutcome.noLongerPresentCount > 0 ->
+                            stringResource(
+                                R.string.summary_recovered_missing_banner,
+                                recoveredOutcome.remainingPendingCount,
+                                recoveredOutcome.noLongerPresentCount
+                            )
+                        recoveredOutcome.remainingPendingCount > 0 ->
+                            stringResource(
+                                R.string.summary_recovered_pending_banner,
+                                recoveredOutcome.remainingPendingCount
+                            )
+                        else ->
+                            stringResource(R.string.summary_recovered_all_gone_banner)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_recovery_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = recoveryText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onDismissRecoveryBanner,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.dialog_confirm_cancel),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
                 // Dynamic library / permission status section
                 when {
                     !uiState.permissionState.hasAnyAccess -> {
@@ -203,7 +265,11 @@ fun HomeScreen(
                     }
 
                     uiState.libraryTotalCount == 0 -> {
-                        EmptyGalleryBlock()
+                        if (uiState.permissionState is PermissionAccessState.GrantedPartial) {
+                            PartialEmptyGalleryBlock()
+                        } else {
+                            EmptyGalleryBlock()
+                        }
                     }
 
                     else -> {
@@ -265,6 +331,39 @@ private fun PermissionGuidanceBlock(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = stringResource(bodyRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PartialEmptyGalleryBlock() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_partial_empty_block"),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.PhotoLibrary,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column {
+            Text(
+                text = stringResource(R.string.home_partial_empty_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.home_partial_empty_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -579,7 +678,8 @@ private fun HomeActionFooter(
     onRefreshGallery: () -> Unit,
     onStartCleaning: () -> Unit,
     onOpenSummary: () -> Unit,
-    onResetAndStartFresh: () -> Unit
+    onResetAndStartFresh: () -> Unit,
+    onDismissRecoveryBanner: () -> Unit = {}
 ) {
     val semantic = SwipeTheme.semantic
 
@@ -616,6 +716,13 @@ private fun HomeActionFooter(
             }
 
             uiState.libraryTotalCount == 0 && !uiState.isLoading -> {
+                if (uiState.permissionState is PermissionAccessState.GrantedPartial) {
+                    PrimaryEditorialButton(
+                        label = stringResource(R.string.home_manage_access_button),
+                        onClick = onRequestPermission,
+                        testTag = "home_manage_access_button"
+                    )
+                }
                 OutlinedButton(
                     onClick = onRefreshGallery,
                     shape = RoundedCornerShape(16.dp),
