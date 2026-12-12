@@ -1,8 +1,10 @@
-package com.example.ui.screens
+package com.manoj.swipegallery.ui.screens
 
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
@@ -38,20 +41,28 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
-import com.example.data.FormatUtils
-import com.example.data.model.PermissionAccessState
-import com.example.ui.GalleryUiState
-import com.example.ui.theme.SwipeTheme
+import com.manoj.swipegallery.R
+import com.manoj.swipegallery.data.FormatUtils
+import com.manoj.swipegallery.data.model.PermissionAccessState
+import com.manoj.swipegallery.ui.GalleryUiState
+import com.manoj.swipegallery.ui.theme.SwipeMotion
+import com.manoj.swipegallery.ui.theme.SwipeTheme
+import com.manoj.swipegallery.ui.theme.pressScale
+import com.manoj.swipegallery.ui.theme.rememberReducedMotion
 
 @Composable
 fun HomeScreen(
@@ -59,6 +70,7 @@ fun HomeScreen(
     onRequestPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRefreshGallery: () -> Unit,
+    onOpenAlbumSelection: () -> Unit,
     onStartCleaning: () -> Unit,
     onOpenSummary: () -> Unit,
     onResetAndStartFresh: () -> Unit
@@ -146,14 +158,14 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(modifier = Modifier.height(36.dp))
+                Spacer(modifier = Modifier.height(32.dp))
 
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 // Dynamic library / permission status section
                 when {
@@ -190,13 +202,14 @@ fun HomeScreen(
                         )
                     }
 
-                    uiState.totalCount == 0 -> {
+                    uiState.libraryTotalCount == 0 -> {
                         EmptyGalleryBlock()
                     }
 
                     else -> {
                         LibraryStatsBlock(
                             uiState = uiState,
+                            onOpenAlbumSelection = onOpenAlbumSelection,
                             onOpenSummary = onOpenSummary,
                             onManageAccess = onRequestPermission
                         )
@@ -293,13 +306,34 @@ private fun EmptyGalleryBlock() {
 @Composable
 private fun LibraryStatsBlock(
     uiState: GalleryUiState,
+    onOpenAlbumSelection: () -> Unit,
     onOpenSummary: () -> Unit,
     onManageAccess: () -> Unit
 ) {
     val semantic = SwipeTheme.semantic
+    val reducedMotion = rememberReducedMotion()
     val isPartial = uiState.permissionState is PermissionAccessState.GrantedPartial
+    val animatedTotalCount by animateIntAsState(
+        targetValue = uiState.totalCount,
+        animationSpec = SwipeMotion.standardTween(reducedMotion),
+        label = "home_photo_count_anim"
+    )
+    val albumRowInteraction = remember { MutableInteractionSource() }
+    val queueRowInteraction = remember { MutableInteractionSource() }
     val formattedQueueSize = remember(uiState.estimatedBytesToFree) {
         FormatUtils.formatFileSize(uiState.estimatedBytesToFree)
+    }
+
+    val selectedAlbumSummary = remember(uiState.albums, uiState.selectedAlbumIds) {
+        val selectedNames = uiState.albums
+            .filter { it.bucketId in uiState.selectedAlbumIds }
+            .map { it.displayName }
+        when {
+            selectedNames.isEmpty() -> null
+            selectedNames.size == uiState.albums.size -> null
+            selectedNames.size <= 2 -> selectedNames.joinToString(", ")
+            else -> "${selectedNames[0]}, ${selectedNames[1]} +${selectedNames.size - 2}"
+        }
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -310,17 +344,27 @@ private fun LibraryStatsBlock(
         ) {
             Column {
                 Text(
-                    text = uiState.totalCount.toString(),
+                    text = animatedTotalCount.toString(),
                     style = MaterialTheme.typography.displayMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = if (uiState.hasSelectedAlbums) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        semantic.mutedText
+                    },
                     modifier = Modifier.testTag("home_photo_count")
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stringResource(
-                        if (isPartial) R.string.home_selected_photo_count_label
-                        else R.string.home_photo_count_label
-                    ),
+                    text = when {
+                        !uiState.hasSelectedAlbums -> stringResource(R.string.home_source_albums_none)
+                        !uiState.areAllAlbumsSelected -> stringResource(
+                            R.string.home_source_albums_selected_count,
+                            uiState.selectedAlbumIds.size,
+                            uiState.albums.size
+                        )
+                        isPartial -> stringResource(R.string.home_selected_photo_count_label)
+                        else -> stringResource(R.string.home_photo_count_label)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -346,14 +390,109 @@ private fun LibraryStatsBlock(
             }
         }
 
-        // Persisted deletion queue quick-access row
-        if (uiState.deletionQueue.isNotEmpty()) {
+        // Source Album Selection trigger row integrated cleanly into Home
+        if (uiState.albums.isNotEmpty()) {
             Spacer(modifier = Modifier.height(20.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (uiState.hasSelectedAlbums) {
+                        MaterialTheme.colorScheme.outlineVariant
+                    } else {
+                        semantic.trashBorder
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressScale(albumRowInteraction, pressedScale = 0.985f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .testTag("home_choose_albums_button")
+                    .clickable(
+                        interactionSource = albumRowInteraction,
+                        indication = ripple(),
+                        onClick = onOpenAlbumSelection
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = if (uiState.hasSelectedAlbums) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            semantic.trash
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.home_source_albums_label),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        val detailText = when {
+                            !uiState.hasSelectedAlbums ->
+                                stringResource(R.string.home_source_albums_none)
+                            uiState.areAllAlbumsSelected ->
+                                stringResource(R.string.home_source_albums_all, uiState.albums.size)
+                            selectedAlbumSummary != null -> selectedAlbumSummary
+                            else -> stringResource(
+                                R.string.home_source_albums_selected_count,
+                                uiState.selectedAlbumIds.size,
+                                uiState.albums.size
+                            )
+                        }
+                        Text(
+                            text = detailText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.hasSelectedAlbums) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                semantic.trash
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.home_source_albums_change),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        // Persisted deletion queue quick-access row (scoped to selected albums)
+        if (uiState.deletionQueue.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale(queueRowInteraction, pressedScale = 0.985f)
+                    .clip(RoundedCornerShape(14.dp))
                     .testTag("home_queue_banner")
-                    .clickable(onClick = onOpenSummary),
+                    .clickable(
+                        interactionSource = queueRowInteraction,
+                        indication = ripple(),
+                        onClick = onOpenSummary
+                    ),
                 shape = RoundedCornerShape(14.dp),
                 color = semantic.trashContainer,
                 border = BorderStroke(1.dp, semantic.trashBorder)
@@ -399,7 +538,7 @@ private fun LibraryStatsBlock(
                 }
             }
         } else if (uiState.allReviewed) {
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = stringResource(R.string.home_all_reviewed_title) + " · " +
                     stringResource(R.string.home_all_reviewed_subtitle),
@@ -409,7 +548,7 @@ private fun LibraryStatsBlock(
         }
 
         if (isPartial) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             TextButton(
                 onClick = onManageAccess,
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
@@ -442,11 +581,14 @@ private fun HomeActionFooter(
     onOpenSummary: () -> Unit,
     onResetAndStartFresh: () -> Unit
 ) {
+    val semantic = SwipeTheme.semantic
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 24.dp, top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         when {
             uiState.permissionState is PermissionAccessState.PermanentlyDenied -> {
@@ -473,7 +615,7 @@ private fun HomeActionFooter(
                 )
             }
 
-            uiState.totalCount == 0 && !uiState.isLoading -> {
+            uiState.libraryTotalCount == 0 && !uiState.isLoading -> {
                 OutlinedButton(
                     onClick = onRefreshGallery,
                     shape = RoundedCornerShape(16.dp),
@@ -489,6 +631,21 @@ private fun HomeActionFooter(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                 }
+            }
+
+            !uiState.hasSelectedAlbums && !uiState.isLoading -> {
+                Text(
+                    text = stringResource(R.string.home_select_albums_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.mutedText,
+                    textAlign = TextAlign.Center
+                )
+                PrimaryEditorialButton(
+                    label = stringResource(R.string.home_start_cleaning),
+                    enabled = false,
+                    onClick = {},
+                    testTag = "start_cleaning_button"
+                )
             }
 
             uiState.allReviewed && uiState.deletionQueue.isNotEmpty() -> {
@@ -528,7 +685,7 @@ private fun HomeActionFooter(
                 }
                 PrimaryEditorialButton(
                     label = ctaLabel,
-                    enabled = !uiState.isLoading && uiState.totalCount > 0,
+                    enabled = uiState.canStartSession,
                     onClick = onStartCleaning,
                     testTag = "start_cleaning_button"
                 )
@@ -544,9 +701,11 @@ private fun PrimaryEditorialButton(
     testTag: String,
     enabled: Boolean = true
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -557,6 +716,7 @@ private fun PrimaryEditorialButton(
         modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
+            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.98f)
             .testTag(testTag)
     ) {
         Text(

@@ -1,4 +1,4 @@
-package com.example
+package com.manoj.swipegallery
 
 import android.app.Activity
 import android.content.Intent
@@ -12,6 +12,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,14 +33,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.example.data.PhotoPermissionHelper
-import com.example.ui.GalleryViewModel
-import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.ReviewScreen
-import com.example.ui.screens.SummaryScreen
-import com.example.ui.theme.SwipeGalleryTheme
+import com.manoj.swipegallery.data.PhotoPermissionHelper
+import com.manoj.swipegallery.ui.GalleryViewModel
+import com.manoj.swipegallery.ui.screens.AlbumSelectionScreen
+import com.manoj.swipegallery.ui.screens.HomeScreen
+import com.manoj.swipegallery.ui.screens.ReviewScreen
+import com.manoj.swipegallery.ui.screens.SummaryScreen
+import com.manoj.swipegallery.ui.theme.SwipeGalleryTheme
+import com.manoj.swipegallery.ui.theme.SwipeMotion
+import com.manoj.swipegallery.ui.theme.rememberReducedMotion
 
 const val ROUTE_HOME = "home"
+const val ROUTE_ALBUMS = "albums"
 const val ROUTE_REVIEW = "review"
 const val ROUTE_SUMMARY = "summary"
 
@@ -121,9 +130,51 @@ private fun SwipeGalleryApp(
         context.startActivity(intent)
     }
 
+    val reducedMotion = rememberReducedMotion()
+    val screenSpec = tween<Float>(
+        durationMillis = if (reducedMotion) 110 else SwipeMotion.DURATION_SCREEN,
+        easing = SwipeMotion.StandardEasing
+    )
+    val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(
+        durationMillis = SwipeMotion.DURATION_SCREEN,
+        easing = SwipeMotion.StandardEasing
+    )
+
     NavHost(
         navController = navController,
-        startDestination = ROUTE_HOME
+        startDestination = ROUTE_HOME,
+        enterTransition = {
+            if (reducedMotion) {
+                fadeIn(animationSpec = screenSpec)
+            } else {
+                fadeIn(animationSpec = screenSpec) +
+                    slideInHorizontally(animationSpec = slideSpec) { fullWidth -> fullWidth / 16 }
+            }
+        },
+        exitTransition = {
+            if (reducedMotion) {
+                fadeOut(animationSpec = screenSpec)
+            } else {
+                fadeOut(animationSpec = tween(SwipeMotion.DURATION_SHORT, easing = SwipeMotion.StandardEasing)) +
+                    slideOutHorizontally(animationSpec = slideSpec) { fullWidth -> -fullWidth / 24 }
+            }
+        },
+        popEnterTransition = {
+            if (reducedMotion) {
+                fadeIn(animationSpec = screenSpec)
+            } else {
+                fadeIn(animationSpec = screenSpec) +
+                    slideInHorizontally(animationSpec = slideSpec) { fullWidth -> -fullWidth / 16 }
+            }
+        },
+        popExitTransition = {
+            if (reducedMotion) {
+                fadeOut(animationSpec = screenSpec)
+            } else {
+                fadeOut(animationSpec = tween(SwipeMotion.DURATION_SHORT, easing = SwipeMotion.StandardEasing)) +
+                    slideOutHorizontally(animationSpec = slideSpec) { fullWidth -> fullWidth / 16 }
+            }
+        }
     ) {
         composable(ROUTE_HOME) {
             HomeScreen(
@@ -133,17 +184,58 @@ private fun SwipeGalleryApp(
                 },
                 onOpenAppSettings = ::openAppSettings,
                 onRefreshGallery = { viewModel.refreshGallery() },
+                onOpenAlbumSelection = {
+                    viewModel.refreshGallery(silent = true)
+                    navController.navigate(ROUTE_ALBUMS)
+                },
                 onStartCleaning = {
-                    viewModel.clearDeletionOutcome()
-                    navController.navigate(ROUTE_REVIEW)
+                    if (uiState.canStartSession) {
+                        viewModel.clearDeletionOutcome()
+                        navController.navigate(ROUTE_REVIEW)
+                    }
                 },
                 onOpenSummary = {
                     viewModel.clearDeletionOutcome()
                     navController.navigate(ROUTE_SUMMARY)
                 },
                 onResetAndStartFresh = {
-                    viewModel.resetSession()
-                    navController.navigate(ROUTE_REVIEW)
+                    if (uiState.hasSelectedAlbums) {
+                        viewModel.resetSession()
+                        navController.navigate(ROUTE_REVIEW)
+                    }
+                }
+            )
+        }
+
+        composable(ROUTE_ALBUMS) {
+            AlbumSelectionScreen(
+                uiState = uiState,
+                onBack = { navController.popBackStack() },
+                onRefresh = { viewModel.refreshGallery() },
+                onToggleAlbum = { bucketId -> viewModel.toggleAlbumSelection(bucketId) },
+                onSelectAll = { viewModel.selectAllAlbums() },
+                onDeselectAll = { viewModel.deselectAllAlbums() },
+                onStartCleaning = {
+                    if (uiState.canStartSession) {
+                        viewModel.clearDeletionOutcome()
+                        navController.navigate(ROUTE_REVIEW) {
+                            popUpTo(ROUTE_HOME) { inclusive = false }
+                        }
+                    }
+                },
+                onOpenSummary = {
+                    viewModel.clearDeletionOutcome()
+                    navController.navigate(ROUTE_SUMMARY) {
+                        popUpTo(ROUTE_HOME) { inclusive = false }
+                    }
+                },
+                onResetAndStartFresh = {
+                    if (uiState.hasSelectedAlbums) {
+                        viewModel.resetSession()
+                        navController.navigate(ROUTE_REVIEW) {
+                            popUpTo(ROUTE_HOME) { inclusive = false }
+                        }
+                    }
                 }
             )
         }
@@ -193,9 +285,11 @@ private fun SwipeGalleryApp(
                     navController.popBackStack(ROUTE_HOME, inclusive = false)
                 },
                 onStartFreshSession = {
-                    viewModel.resetSession()
-                    navController.navigate(ROUTE_REVIEW) {
-                        popUpTo(ROUTE_HOME) { inclusive = false }
+                    if (uiState.hasSelectedAlbums) {
+                        viewModel.resetSession()
+                        navController.navigate(ROUTE_REVIEW) {
+                            popUpTo(ROUTE_HOME) { inclusive = false }
+                        }
                     }
                 }
             )

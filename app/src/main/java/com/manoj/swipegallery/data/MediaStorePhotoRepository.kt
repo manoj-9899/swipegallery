@@ -1,4 +1,4 @@
-package com.example.data
+package com.manoj.swipegallery.data
 
 import android.app.RecoverableSecurityException
 import android.content.ContentResolver
@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.IntentSender
 import android.os.Build
 import android.provider.MediaStore
-import com.example.data.model.PhotoItem
+import com.manoj.swipegallery.R
+import com.manoj.swipegallery.data.model.PhotoAlbum
+import com.manoj.swipegallery.data.model.PhotoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -21,18 +23,23 @@ sealed interface LegacyDeleteResult {
 }
 
 /**
- * Repository wrapping Android MediaStore queries and supported consent-based Trash/Delete APIs.
+ * Repository wrapping Android MediaStore queries, dynamic album grouping via BUCKET_ID,
+ * and supported consent-based Trash/Delete APIs.
  */
 class MediaStorePhotoRepository(context: Context) {
 
-    private val contentResolver: ContentResolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val contentResolver: ContentResolver = appContext.contentResolver
 
     /**
-     * Queries local device photos in reverse chronological order (newest first).
-     * Excludes already-trashed and pending images on Android 10+.
+     * Queries local device photos (strictly excluding videos, trashed, and pending items)
+     * in deterministic reverse chronological order (newest first), deduplicated by MediaStore _ID.
      */
     suspend fun loadPhotos(): List<PhotoItem> = withContext(Dispatchers.IO) {
         val photos = ArrayList<PhotoItem>()
+        val seenIds = HashSet<Long>()
+        val fallbackAlbumName = appContext.getString(R.string.albums_fallback_name)
+
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -44,17 +51,23 @@ class MediaStorePhotoRepository(context: Context) {
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_TAKEN,
             MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.SIZE
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.MIME_TYPE
         )
+
+        val mimeExcludeVideo =
+            "(${MediaStore.Images.Media.MIME_TYPE} IS NULL OR ${MediaStore.Images.Media.MIME_TYPE} NOT LIKE 'video/%')"
 
         val selection = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                "${MediaStore.Images.Media.IS_TRASHED} = 0 AND ${MediaStore.Images.Media.IS_PENDING} = 0"
+                "${MediaStore.Images.Media.IS_TRASHED} = 0 AND ${MediaStore.Images.Media.IS_PENDING} = 0 AND $mimeExcludeVideo"
             }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                "${MediaStore.Images.Media.IS_PENDING} = 0"
+                "${MediaStore.Images.Media.IS_PENDING} = 0 AND $mimeExcludeVideo"
             }
-            else -> null
+            else -> mimeExcludeVideo
         }
 
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
@@ -71,10 +84,26 @@ class MediaStorePhotoRepository(context: Context) {
             val dateTakenCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
             val dateAddedCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
             val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+            val bucketIdCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+            val bucketNameCol = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                if (!seenIds.add(id)) continue
+
+                val mimeType = if (mimeCol >= 0 && !cursor.isNull(mimeCol)) {
+                    cursor.getString(mimeCol).orEmpty()
+                } else {
+                    ""
+                }
+                if (mimeType.startsWith("video/", ignoreCase = true)) continue
+
+                val name = if (nameCol >= 0 && !cursor.isNull(nameCol)) {
+                    cursor.getString(nameCol).orEmpty()
+                } else {
+                    ""
+                }
                 val dateTaken = if (dateTakenCol >= 0 && !cursor.isNull(dateTakenCol)) {
                     cursor.getLong(dateTakenCol)
                 } else {
@@ -96,6 +125,20 @@ class MediaStorePhotoRepository(context: Context) {
                     0L
                 }
 
+                val rawBucketId = if (bucketIdCol >= 0 && !cursor.isNull(bucketIdCol)) {
+                    cursor.getString(bucketIdCol)?.trim().orEmpty()
+                } else {
+                    ""
+                }
+                val rawBucketName = if (bucketNameCol >= 0 && !cursor.isNull(bucketNameCol)) {
+                    cursor.getString(bucketNameCol)?.trim().orEmpty()
+                } else {
+                    ""
+                }
+
+                val bucketId = rawBucketId.ifEmpty { UNKNOWN_BUCKET_ID }
+                val bucketDisplayName = rawBucketName.ifEmpty { fallbackAlbumName }
+
                 val uri = ContentUris.withAppendedId(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                     id
@@ -107,7 +150,9 @@ class MediaStorePhotoRepository(context: Context) {
                         contentUri = uri,
                         displayName = name,
                         dateTakenMillis = effectiveTimestamp,
-                        sizeBytes = size
+                        sizeBytes = size,
+                        bucketId = bucketId,
+                        bucketDisplayName = bucketDisplayName
                     )
                 )
             }
@@ -119,6 +164,48 @@ class MediaStorePhotoRepository(context: Context) {
                 .thenByDescending { it.id }
         )
         photos
+    }
+
+    /**
+     * Groups live newest-first photos into albums keyed strictly by stable BUCKET_ID.
+     * Uses the newest photo in each album as its thumbnail and sorts Camera first (when present)
+     * followed by largest albums descending.
+     */
+    fun buildAlbums(sortedPhotosNewestFirst: List<PhotoItem>): List<PhotoAlbum> {
+        if (sortedPhotosNewestFirst.isEmpty()) return emptyList()
+
+        val accumulators = LinkedHashMap<String, AlbumAccumulator>()
+        for (photo in sortedPhotosNewestFirst) {
+            val existing = accumulators[photo.bucketId]
+            if (existing == null) {
+                accumulators[photo.bucketId] = AlbumAccumulator(
+                    bucketId = photo.bucketId,
+                    displayName = photo.bucketDisplayName,
+                    photoCount = 1,
+                    thumbnailUri = photo.contentUri,
+                    latestTimestampMillis = photo.dateTakenMillis
+                )
+            } else {
+                existing.photoCount++
+            }
+        }
+
+        return accumulators.values
+            .map { acc ->
+                PhotoAlbum(
+                    bucketId = acc.bucketId,
+                    displayName = acc.displayName,
+                    photoCount = acc.photoCount,
+                    thumbnailUri = acc.thumbnailUri,
+                    latestTimestampMillis = acc.latestTimestampMillis
+                )
+            }
+            .sortedWith(
+                compareBy<PhotoAlbum> { !it.displayName.equals("Camera", ignoreCase = true) }
+                    .thenByDescending { it.photoCount }
+                    .thenByDescending { it.latestTimestampMillis }
+                    .thenBy { it.displayName.lowercase() }
+            )
     }
 
     /**
@@ -186,5 +273,17 @@ class MediaStorePhotoRepository(context: Context) {
         } catch (_: Exception) {
             false
         }
+    }
+
+    private class AlbumAccumulator(
+        val bucketId: String,
+        val displayName: String,
+        var photoCount: Int,
+        val thumbnailUri: android.net.Uri,
+        val latestTimestampMillis: Long
+    )
+
+    companion object {
+        private const val UNKNOWN_BUCKET_ID = "__unknown_bucket__"
     }
 }

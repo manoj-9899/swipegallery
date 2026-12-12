@@ -1,4 +1,4 @@
-package com.example.data.model
+package com.manoj.swipegallery.data.model
 
 import android.net.Uri
 import androidx.compose.runtime.Immutable
@@ -13,7 +13,21 @@ data class PhotoItem(
     val contentUri: Uri,
     val displayName: String,
     val dateTakenMillis: Long,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val bucketId: String,
+    val bucketDisplayName: String
+)
+
+/**
+ * Represents a dynamic photo album discovered from Android MediaStore via stable BUCKET_ID.
+ */
+@Immutable
+data class PhotoAlbum(
+    val bucketId: String,
+    val displayName: String,
+    val photoCount: Int,
+    val thumbnailUri: Uri,
+    val latestTimestampMillis: Long
 )
 
 enum class SwipeDecision {

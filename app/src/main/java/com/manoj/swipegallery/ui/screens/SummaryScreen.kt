@@ -1,8 +1,18 @@
-package com.example.ui.screens
+package com.manoj.swipegallery.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +51,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,9 +62,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -64,14 +78,19 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
 import coil.size.Size
-import com.example.R
-import com.example.data.FormatUtils
-import com.example.data.SwipeImageLoaderProvider
-import com.example.data.model.DeletionOutcome
-import com.example.data.model.PhotoItem
-import com.example.ui.GalleryUiState
-import com.example.ui.theme.PhotoOverlayScrim
-import com.example.ui.theme.SwipeTheme
+import com.manoj.swipegallery.R
+import com.manoj.swipegallery.data.FormatUtils
+import com.manoj.swipegallery.data.SwipeImageLoaderProvider
+import com.manoj.swipegallery.data.model.DeletionOutcome
+import com.manoj.swipegallery.data.model.PhotoItem
+import com.manoj.swipegallery.ui.GalleryUiState
+import com.manoj.swipegallery.ui.theme.PhotoOverlayScrim
+import com.manoj.swipegallery.ui.theme.SwipeMotion
+import com.manoj.swipegallery.ui.theme.SwipeTheme
+import com.manoj.swipegallery.ui.theme.pressScale
+import com.manoj.swipegallery.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val THUMB_DECODE_PX = 360
 
@@ -88,9 +107,28 @@ fun SummaryScreen(
 ) {
     val semantic = SwipeTheme.semantic
     val haptics = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotion()
     var showConfirmDialog by remember { mutableStateOf(false) }
 
-    val formattedStorage = remember(uiState.estimatedBytesToFree) {
+    // Smoothly animate counts & estimated storage as user unmarks photos
+    val animatedKeptCount by animateIntAsState(
+        targetValue = uiState.keptCount,
+        animationSpec = SwipeMotion.standardTween(reducedMotion),
+        label = "summary_kept_anim"
+    )
+    val animatedTrashCount by animateIntAsState(
+        targetValue = uiState.deletionQueue.size,
+        animationSpec = SwipeMotion.standardTween(reducedMotion),
+        label = "summary_trash_anim"
+    )
+    val animatedStorageBytes by animateFloatAsState(
+        targetValue = uiState.estimatedBytesToFree.toFloat(),
+        animationSpec = SwipeMotion.standardTween(reducedMotion),
+        label = "summary_storage_anim"
+    )
+
+    val formattedAnimatedStorage = FormatUtils.formatFileSize(animatedStorageBytes.toLong())
+    val formattedExactStorage = remember(uiState.estimatedBytesToFree) {
         FormatUtils.formatFileSize(uiState.estimatedBytesToFree)
     }
 
@@ -177,21 +215,27 @@ fun SummaryScreen(
                             Spacer(modifier = Modifier.height(20.dp))
 
                             // Optional cancellation / error feedback banner
-                            if (outcome is DeletionOutcome.Cancelled || outcome is DeletionOutcome.Error) {
-                                val message = when (outcome) {
-                                    is DeletionOutcome.Cancelled -> stringResource(R.string.summary_cancelled_banner)
-                                    is DeletionOutcome.Error -> stringResource(R.string.summary_error_banner)
-                                    else -> ""
+                            AnimatedVisibility(
+                                visible = outcome is DeletionOutcome.Cancelled || outcome is DeletionOutcome.Error,
+                                enter = fadeIn(tween(SwipeMotion.DURATION_SHORT)),
+                                exit = fadeOut(tween(SwipeMotion.DURATION_MICRO))
+                            ) {
+                                Column {
+                                    val message = when (outcome) {
+                                        is DeletionOutcome.Cancelled -> stringResource(R.string.summary_cancelled_banner)
+                                        is DeletionOutcome.Error -> stringResource(R.string.summary_error_banner)
+                                        else -> ""
+                                    }
+                                    StatusBanner(
+                                        message = message,
+                                        isError = outcome is DeletionOutcome.Error,
+                                        onDismiss = onDismissBanner
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
                                 }
-                                StatusBanner(
-                                    message = message,
-                                    isError = outcome is DeletionOutcome.Error,
-                                    onDismiss = onDismissBanner
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
                             }
 
-                            // Editorial metrics bar separated by delicate hairlines
+                            // Editorial metrics bar with calm sequential appearance
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(
                                 modifier = Modifier
@@ -199,16 +243,18 @@ fun SummaryScreen(
                                     .padding(vertical = 18.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                SummaryMetricColumn(
-                                    value = uiState.keptCount.toString(),
+                                StaggeredMetricColumn(
+                                    staggerIndex = 0,
+                                    value = animatedKeptCount.toString(),
                                     label = stringResource(R.string.summary_metric_kept),
                                     valueColor = semantic.keep,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("summary_kept_count")
                                 )
-                                SummaryMetricColumn(
-                                    value = uiState.deletionQueue.size.toString(),
+                                StaggeredMetricColumn(
+                                    staggerIndex = 1,
+                                    value = animatedTrashCount.toString(),
                                     label = stringResource(R.string.summary_metric_trash),
                                     valueColor = if (uiState.deletionQueue.isNotEmpty()) {
                                         semantic.trash
@@ -219,8 +265,9 @@ fun SummaryScreen(
                                         .weight(1f)
                                         .testTag("summary_trash_count")
                                 )
-                                SummaryMetricColumn(
-                                    value = formattedStorage,
+                                StaggeredMetricColumn(
+                                    staggerIndex = 2,
+                                    value = formattedAnimatedStorage,
                                     label = stringResource(R.string.summary_metric_storage),
                                     valueColor = MaterialTheme.colorScheme.onBackground,
                                     modifier = Modifier
@@ -262,7 +309,7 @@ fun SummaryScreen(
                         }
                     }
 
-                    // Tappable deletion queue thumbnail tiles
+                    // Tappable deletion queue thumbnail tiles with smooth reflow animation
                     items(
                         items = uiState.deletionQueue,
                         key = { it.id }
@@ -270,6 +317,11 @@ fun SummaryScreen(
                         QueuedPhotoThumbnailTile(
                             photo = photo,
                             enabled = !isDeleting,
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = if (reducedMotion) null else tween(SwipeMotion.DURATION_SHORT),
+                                fadeOutSpec = if (reducedMotion) null else tween(SwipeMotion.DURATION_MICRO),
+                                placementSpec = if (reducedMotion) null else SwipeMotion.gentleSpring(reducedMotion = false)
+                            ),
                             onUnmark = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onUnmarkPhoto(photo.id)
@@ -321,7 +373,7 @@ fun SummaryScreen(
                         if (isTrash) R.string.dialog_confirm_body_trash
                         else R.string.dialog_confirm_body_legacy,
                         count,
-                        formattedStorage
+                        formattedExactStorage
                     ),
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -363,13 +415,46 @@ fun SummaryScreen(
 }
 
 @Composable
-private fun SummaryMetricColumn(
+private fun StaggeredMetricColumn(
+    staggerIndex: Int,
     value: String,
     label: String,
     valueColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier) {
+    val reducedMotion = rememberReducedMotion()
+    val density = LocalDensity.current
+    val initialOffsetPx = with(density) { 8.dp.toPx() }
+    val alpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val offsetY = remember { Animatable(if (reducedMotion) 0f else initialOffsetPx) }
+
+    LaunchedEffect(Unit) {
+        if (!reducedMotion) {
+            delay(staggerIndex * SwipeMotion.STAGGER_STEP_MS)
+            launch {
+                alpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = SwipeMotion.DURATION_STANDARD,
+                        easing = SwipeMotion.StandardEasing
+                    )
+                )
+            }
+            launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = SwipeMotion.gentleSpring(reducedMotion = false)
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.graphicsLayer {
+            this.alpha = alpha.value
+            this.translationY = offsetY.value
+        }
+    ) {
         Text(
             text = value,
             style = MaterialTheme.typography.headlineLarge,
@@ -389,28 +474,37 @@ private fun SummaryMetricColumn(
 private fun QueuedPhotoThumbnailTile(
     photo: PhotoItem,
     enabled: Boolean,
-    onUnmark: () -> Unit
+    onUnmark: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { SwipeImageLoaderProvider.get(context) }
     val semantic = SwipeTheme.semantic
+    val reducedMotion = rememberReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
 
-    val request = remember(photo.contentUri) {
+    val request = remember(photo.contentUri, reducedMotion) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
             .size(Size(THUMB_DECODE_PX, THUMB_DECODE_PX))
             .scale(Scale.FILL)
-            .crossfade(true)
+            .crossfade(if (reducedMotion) 0 else SwipeMotion.DURATION_SHORT)
             .build()
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .aspectRatio(1f)
+            .pressScale(interactionSource, enabled = enabled, pressedScale = 0.94f)
             .clip(RoundedCornerShape(12.dp))
             .background(semantic.photoBackdrop)
             .testTag("summary_queued_photo_${photo.id}")
-            .clickable(enabled = enabled, onClick = onUnmark)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onUnmark
+            )
     ) {
         AsyncImage(
             model = request,
@@ -497,6 +591,7 @@ private fun SummaryActionFooter(
     val semantic = SwipeTheme.semantic
     val queueCount = uiState.deletionQueue.size
     val remainingCount = uiState.unreviewedPhotos.size
+    val primaryInteraction = remember { MutableInteractionSource() }
 
     Column(
         modifier = Modifier
@@ -521,6 +616,7 @@ private fun SummaryActionFooter(
             Button(
                 onClick = onRequestConfirmDialog,
                 enabled = !isDeleting,
+                interactionSource = primaryInteraction,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = semantic.trash,
@@ -531,6 +627,7 @@ private fun SummaryActionFooter(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .pressScale(primaryInteraction, enabled = !isDeleting, pressedScale = 0.98f)
                     .testTag("summary_confirm_delete_button")
             ) {
                 if (isDeleting) {
@@ -541,10 +638,19 @@ private fun SummaryActionFooter(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                 }
-                Text(
-                    text = buttonLabel,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
-                )
+                AnimatedContent(
+                    targetState = buttonLabel,
+                    transitionSpec = {
+                        fadeIn(tween(SwipeMotion.DURATION_MICRO)) togetherWith
+                            fadeOut(tween(SwipeMotion.DURATION_MICRO))
+                    },
+                    label = "summary_delete_cta_label"
+                ) { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -561,6 +667,7 @@ private fun SummaryActionFooter(
         } else if (remainingCount > 0) {
             Button(
                 onClick = onContinueCleaning,
+                interactionSource = primaryInteraction,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -569,6 +676,7 @@ private fun SummaryActionFooter(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .pressScale(primaryInteraction, pressedScale = 0.98f)
                     .testTag("summary_continue_button")
             ) {
                 Text(
@@ -592,6 +700,7 @@ private fun SummaryActionFooter(
         } else {
             Button(
                 onClick = onReturnHome,
+                interactionSource = primaryInteraction,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -600,6 +709,7 @@ private fun SummaryActionFooter(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .pressScale(primaryInteraction, pressedScale = 0.98f)
                     .testTag("summary_home_button")
             ) {
                 Text(
@@ -635,8 +745,40 @@ private fun DeletionSuccessView(
     modifier: Modifier = Modifier
 ) {
     val semantic = SwipeTheme.semantic
+    val reducedMotion = rememberReducedMotion()
+    val density = LocalDensity.current
+    val slideOffsetPx = with(density) { 10.dp.toPx() }
     val formattedFreed = remember(outcome.freedBytes) {
         FormatUtils.formatFileSize(outcome.freedBytes)
+    }
+
+    val badgeScale = remember { Animatable(if (reducedMotion) 1f else 0.82f) }
+    val badgeAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val copyAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val copyOffsetY = remember { Animatable(if (reducedMotion) 0f else slideOffsetPx) }
+    val actionsAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val primaryInteraction = remember { MutableInteractionSource() }
+
+    LaunchedEffect(outcome) {
+        if (!reducedMotion) {
+            launch {
+                badgeAlpha.animateTo(1f, tween(SwipeMotion.DURATION_SHORT, easing = SwipeMotion.StandardEasing))
+            }
+            launch {
+                badgeScale.animateTo(1f, SwipeMotion.crispSpring(reducedMotion = false))
+            }
+            delay(75L)
+            launch {
+                copyAlpha.animateTo(1f, tween(SwipeMotion.DURATION_STANDARD, easing = SwipeMotion.StandardEasing))
+            }
+            launch {
+                copyOffsetY.animateTo(0f, SwipeMotion.gentleSpring(reducedMotion = false))
+            }
+            delay(65L)
+            launch {
+                actionsAlpha.animateTo(1f, tween(SwipeMotion.DURATION_STANDARD, easing = SwipeMotion.StandardEasing))
+            }
+        }
     }
 
     Column(
@@ -650,7 +792,13 @@ private fun DeletionSuccessView(
             shape = CircleShape,
             color = semantic.keepContainer,
             border = BorderStroke(1.dp, semantic.keepBorder),
-            modifier = Modifier.size(64.dp)
+            modifier = Modifier
+                .size(64.dp)
+                .graphicsLayer {
+                    scaleX = badgeScale.value
+                    scaleY = badgeScale.value
+                    alpha = badgeAlpha.value
+                }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -664,91 +812,109 @@ private fun DeletionSuccessView(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        Text(
-            text = stringResource(R.string.summary_title_completed),
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        val bodyText = when {
-            !outcome.movedToTrash -> stringResource(
-                R.string.summary_completed_legacy_body,
-                outcome.deletedCount,
-                formattedFreed
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.graphicsLayer {
+                alpha = copyAlpha.value
+                translationY = copyOffsetY.value
+            }
+        ) {
+            Text(
+                text = stringResource(R.string.summary_title_completed),
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
             )
-            outcome.deletedCount == 1 -> stringResource(
-                R.string.summary_completed_body_single,
-                formattedFreed
-            )
-            else -> stringResource(
-                R.string.summary_completed_body_plural,
-                outcome.deletedCount,
-                formattedFreed
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val bodyText = when {
+                !outcome.movedToTrash -> stringResource(
+                    R.string.summary_completed_legacy_body,
+                    outcome.deletedCount,
+                    formattedFreed
+                )
+                outcome.deletedCount == 1 -> stringResource(
+                    R.string.summary_completed_body_single,
+                    formattedFreed
+                )
+                else -> stringResource(
+                    R.string.summary_completed_body_plural,
+                    outcome.deletedCount,
+                    formattedFreed
+                )
+            }
+
+            Text(
+                text = bodyText,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
         }
 
-        Text(
-            text = bodyText,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
         Spacer(modifier = Modifier.height(36.dp))
 
-        if (remainingCount > 0) {
-            Button(
-                onClick = onContinueCleaning,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("summary_success_continue_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.summary_continue_cleaning, remainingCount),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onReturnHome,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("summary_success_home_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.summary_back_home),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
-        } else {
-            Button(
-                onClick = onReturnHome,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("summary_success_home_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.summary_back_home),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = actionsAlpha.value }
+        ) {
+            if (remainingCount > 0) {
+                Button(
+                    onClick = onContinueCleaning,
+                    interactionSource = primaryInteraction,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .pressScale(primaryInteraction, pressedScale = 0.98f)
+                        .testTag("summary_success_continue_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.summary_continue_cleaning, remainingCount),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onReturnHome,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("summary_success_home_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.summary_back_home),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onReturnHome,
+                    interactionSource = primaryInteraction,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .pressScale(primaryInteraction, pressedScale = 0.98f)
+                        .testTag("summary_success_home_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.summary_back_home),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                }
             }
         }
     }

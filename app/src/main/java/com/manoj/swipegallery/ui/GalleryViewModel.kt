@@ -1,18 +1,19 @@
-package com.example.ui
+package com.manoj.swipegallery.ui
 
 import android.app.Application
 import android.os.Build
 import androidx.activity.result.IntentSenderRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.LegacyDeleteResult
-import com.example.data.MediaStorePhotoRepository
-import com.example.data.SessionPreferencesStore
-import com.example.data.model.DeletionOutcome
-import com.example.data.model.PermissionAccessState
-import com.example.data.model.PhotoItem
-import com.example.data.model.SwipeDecision
-import com.example.data.model.SwipeRecord
+import com.manoj.swipegallery.data.LegacyDeleteResult
+import com.manoj.swipegallery.data.MediaStorePhotoRepository
+import com.manoj.swipegallery.data.SessionPreferencesStore
+import com.manoj.swipegallery.data.model.DeletionOutcome
+import com.manoj.swipegallery.data.model.PermissionAccessState
+import com.manoj.swipegallery.data.model.PhotoAlbum
+import com.manoj.swipegallery.data.model.PhotoItem
+import com.manoj.swipegallery.data.model.SwipeDecision
+import com.manoj.swipegallery.data.model.SwipeRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,9 @@ data class GalleryUiState(
     val isLoading: Boolean = false,
     val hasLoadedOnce: Boolean = false,
     val loadError: Boolean = false,
+    val albums: List<PhotoAlbum> = emptyList(),
+    val selectedAlbumIds: Set<String> = emptySet(),
+    val libraryTotalCount: Int = 0,
     val allPhotos: List<PhotoItem> = emptyList(),
     val unreviewedPhotos: List<PhotoItem> = emptyList(),
     val deletionQueue: List<PhotoItem> = emptyList(),
@@ -38,11 +42,20 @@ data class GalleryUiState(
     val isTrashSupported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
+    val hasSelectedAlbums: Boolean
+        get() = selectedAlbumIds.isNotEmpty()
+
+    val areAllAlbumsSelected: Boolean
+        get() = albums.isNotEmpty() && selectedAlbumIds.size == albums.size
+
+    val canStartSession: Boolean
+        get() = hasSelectedAlbums && totalCount > 0 && !isLoading
+
     val hasSessionProgress: Boolean
         get() = reviewedCount > 0
 
     val allReviewed: Boolean
-        get() = totalCount > 0 && unreviewedPhotos.isEmpty()
+        get() = hasSelectedAlbums && totalCount > 0 && unreviewedPhotos.isEmpty()
 
     val currentPhoto: PhotoItem?
         get() = unreviewedPhotos.firstOrNull()
@@ -64,6 +77,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private var swipeHistory: List<SwipeRecord> = emptyList()
     private var allLoadedPhotos: List<PhotoItem> = emptyList()
+    private var loadedAlbums: List<PhotoAlbum> = emptyList()
+    private var selectedAlbumIds: Set<String> = emptySet()
+    private var hasCustomAlbumSelection: Boolean = false
 
     // State held across system consent ActivityResult round-trip
     private var pendingDeletionTargets: List<PhotoItem> = emptyList()
@@ -83,9 +99,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
         } else {
             allLoadedPhotos = emptyList()
+            loadedAlbums = emptyList()
+            selectedAlbumIds = emptySet()
             _uiState.update {
                 it.copy(
                     isLoading = false,
+                    albums = emptyList(),
+                    selectedAlbumIds = emptySet(),
+                    libraryTotalCount = 0,
                     allPhotos = emptyList(),
                     unreviewedPhotos = emptyList(),
                     deletionQueue = emptyList(),
@@ -107,16 +128,33 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
             try {
                 val photos = repository.loadPhotos()
+                val albums = repository.buildAlbums(photos)
                 val savedHistory = sessionStore.getHistorySnapshot()
-                val liveIds = photos.mapTo(HashSet(photos.size)) { it.id }
+                val savedSelection = sessionStore.getAlbumSelectionSnapshot()
 
-                val reconciledHistory = savedHistory.filter { it.photoId in liveIds }
+                val livePhotoIds = photos.mapTo(HashSet(photos.size)) { it.id }
+                val reconciledHistory = savedHistory.filter { it.photoId in livePhotoIds }
                 if (reconciledHistory.size != savedHistory.size) {
                     sessionStore.saveHistory(reconciledHistory)
                 }
 
+                val liveBucketIds = albums.mapTo(LinkedHashSet(albums.size)) { it.bucketId }
+                hasCustomAlbumSelection = savedSelection.hasCustomSelection
+
+                val resolvedSelection = if (!savedSelection.hasCustomSelection) {
+                    liveBucketIds
+                } else {
+                    savedSelection.selectedBucketIds.filterTo(LinkedHashSet()) { it in liveBucketIds }
+                }
+
+                if (savedSelection.hasCustomSelection && resolvedSelection != savedSelection.selectedBucketIds) {
+                    sessionStore.saveAlbumSelection(resolvedSelection, hasCustomSelection = true)
+                }
+
                 allLoadedPhotos = photos
+                loadedAlbums = albums
                 swipeHistory = reconciledHistory
+                selectedAlbumIds = resolvedSelection
                 emitDerivedState(isLoading = false, hasLoadedOnce = true, loadError = false)
             } catch (_: SecurityException) {
                 _uiState.update { it.copy(isLoading = false, loadError = true) }
@@ -126,9 +164,48 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleAlbumSelection(bucketId: String) {
+        if (loadedAlbums.none { it.bucketId == bucketId }) return
+        val updated = LinkedHashSet(selectedAlbumIds)
+        if (!updated.add(bucketId)) {
+            updated.remove(bucketId)
+        }
+        hasCustomAlbumSelection = true
+        selectedAlbumIds = updated
+        emitDerivedState(clearOutcome = true)
+
+        viewModelScope.launch {
+            sessionStore.saveAlbumSelection(updated, hasCustomSelection = true)
+        }
+    }
+
+    fun selectAllAlbums() {
+        val allIds = loadedAlbums.mapTo(LinkedHashSet(loadedAlbums.size)) { it.bucketId }
+        if (selectedAlbumIds == allIds && !hasCustomAlbumSelection) return
+        hasCustomAlbumSelection = false
+        selectedAlbumIds = allIds
+        emitDerivedState(clearOutcome = true)
+
+        viewModelScope.launch {
+            sessionStore.saveAlbumSelection(allIds, hasCustomSelection = false)
+        }
+    }
+
+    fun deselectAllAlbums() {
+        if (selectedAlbumIds.isEmpty() && hasCustomAlbumSelection) return
+        hasCustomAlbumSelection = true
+        selectedAlbumIds = emptySet()
+        emitDerivedState(clearOutcome = true)
+
+        viewModelScope.launch {
+            sessionStore.saveAlbumSelection(emptySet(), hasCustomSelection = true)
+        }
+    }
+
     fun recordDecision(photoId: Long, decision: SwipeDecision) {
         if (swipeHistory.any { it.photoId == photoId }) return
-        if (allLoadedPhotos.none { it.id == photoId }) return
+        val photo = allLoadedPhotos.firstOrNull { it.id == photoId } ?: return
+        if (photo.bucketId !in selectedAlbumIds) return
 
         val updated = swipeHistory + SwipeRecord(photoId = photoId, decision = decision)
         swipeHistory = updated
@@ -140,8 +217,11 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun undoLastSwipe() {
-        if (swipeHistory.isEmpty()) return
-        val updated = swipeHistory.dropLast(1)
+        val scopedIds = currentScopedPhotoIds()
+        val lastScopedIndex = swipeHistory.indexOfLast { it.photoId in scopedIds }
+        if (lastScopedIndex < 0) return
+
+        val updated = swipeHistory.toMutableList().apply { removeAt(lastScopedIndex) }
         swipeHistory = updated
         emitDerivedState(clearOutcome = true)
 
@@ -165,10 +245,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetSession() {
-        swipeHistory = emptyList()
+        val scopedIds = currentScopedPhotoIds()
+        val updated = swipeHistory.filterNot { it.photoId in scopedIds }
+        swipeHistory = updated
         emitDerivedState(clearOutcome = true)
         viewModelScope.launch {
-            sessionStore.clearHistory()
+            if (updated.isEmpty()) {
+                sessionStore.clearHistory()
+            } else {
+                sessionStore.saveHistory(updated)
+            }
         }
     }
 
@@ -187,7 +273,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Initiates safe MediaStore Trash (API 30+) or legacy consent deletion (API 24-29).
+     * Initiates safe MediaStore Trash (API 30+) or legacy consent deletion (API 24-29)
+     * strictly for photos in the active selected albums' deletion queue.
      * Must only be invoked after explicit user confirmation in the UI dialog.
      */
     fun confirmAndStartDeletion() {
@@ -201,7 +288,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 try {
                     val intentSender = repository.createTrashConsentRequest(targets)
                     if (intentSender == null) {
-                        // Photos were already removed externally; refresh and reconcile cleanly
                         reconcileAfterDeletion(
                             attemptedTargets = targets,
                             movedToTrash = true
@@ -313,10 +399,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         } catch (_: Exception) {
             allLoadedPhotos.filterNot { it.id in deletedIds }
         }
-        allLoadedPhotos = freshPhotos
-        val liveIds = freshPhotos.mapTo(HashSet(freshPhotos.size)) { it.id }
-        swipeHistory = swipeHistory.filter { it.photoId in liveIds }
-        sessionStore.saveHistory(swipeHistory)
+        reconcileInventoryAndAlbums(freshPhotos, deletedIds)
 
         emitDerivedState()
         _uiState.update {
@@ -349,11 +432,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val actuallyDeleted = attemptedTargets.filter { it.id !in liveIds }
         val deletedIdSet = actuallyDeleted.mapTo(HashSet()) { it.id }
 
-        val updatedHistory = swipeHistory.filter { it.photoId in liveIds && it.photoId !in deletedIdSet }
-        allLoadedPhotos = freshPhotos
-        swipeHistory = updatedHistory
-        sessionStore.saveHistory(updatedHistory)
-
+        reconcileInventoryAndAlbums(freshPhotos, deletedIdSet)
         emitDerivedState()
 
         val freedBytes = actuallyDeleted.sumOf { it.sizeBytes }
@@ -372,6 +451,43 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private suspend fun reconcileInventoryAndAlbums(
+        freshPhotos: List<PhotoItem>,
+        deletedIdSet: Set<Long>
+    ) {
+        val freshAlbums = repository.buildAlbums(freshPhotos)
+        val livePhotoIds = freshPhotos.mapTo(HashSet(freshPhotos.size)) { it.id }
+        val liveBucketIds = freshAlbums.mapTo(LinkedHashSet(freshAlbums.size)) { it.bucketId }
+
+        val updatedHistory = swipeHistory.filter { it.photoId in livePhotoIds && it.photoId !in deletedIdSet }
+        val updatedSelection = if (!hasCustomAlbumSelection) {
+            liveBucketIds
+        } else {
+            selectedAlbumIds.filterTo(LinkedHashSet()) { it in liveBucketIds }
+        }
+
+        allLoadedPhotos = freshPhotos
+        loadedAlbums = freshAlbums
+        swipeHistory = updatedHistory
+        selectedAlbumIds = updatedSelection
+
+        sessionStore.saveHistory(updatedHistory)
+        if (hasCustomAlbumSelection) {
+            sessionStore.saveAlbumSelection(updatedSelection, hasCustomSelection = true)
+        }
+    }
+
+    private fun currentScopedPhotoIds(): Set<Long> {
+        if (selectedAlbumIds.isEmpty()) return emptySet()
+        val ids = HashSet<Long>()
+        for (photo in allLoadedPhotos) {
+            if (photo.bucketId in selectedAlbumIds) {
+                ids.add(photo.id)
+            }
+        }
+        return ids
+    }
+
     private fun emitDerivedState(
         isLoading: Boolean = _uiState.value.isLoading,
         hasLoadedOnce: Boolean = _uiState.value.hasLoadedOnce,
@@ -381,34 +497,46 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val decisionMap = HashMap<Long, SwipeDecision>(swipeHistory.size)
         swipeHistory.forEach { decisionMap[it.photoId] = it.decision }
 
+        val scopedPhotos = ArrayList<PhotoItem>()
+        val seenScopedIds = HashSet<Long>()
         val unreviewed = ArrayList<PhotoItem>()
         val deletionQueue = ArrayList<PhotoItem>()
         var keptCount = 0
 
-        for (photo in allLoadedPhotos) {
-            when (decisionMap[photo.id]) {
-                SwipeDecision.KEEP -> keptCount++
-                SwipeDecision.DELETE -> deletionQueue.add(photo)
-                null -> unreviewed.add(photo)
+        if (selectedAlbumIds.isNotEmpty()) {
+            for (photo in allLoadedPhotos) {
+                if (photo.bucketId !in selectedAlbumIds) continue
+                if (!seenScopedIds.add(photo.id)) continue
+
+                scopedPhotos.add(photo)
+                when (decisionMap[photo.id]) {
+                    SwipeDecision.KEEP -> keptCount++
+                    SwipeDecision.DELETE -> deletionQueue.add(photo)
+                    null -> unreviewed.add(photo)
+                }
             }
         }
 
         val estimatedBytes = deletionQueue.sumOf { it.sizeBytes }
         val reviewedCount = keptCount + deletionQueue.size
+        val canUndoScoped = swipeHistory.any { it.photoId in seenScopedIds }
 
         _uiState.update { current ->
             current.copy(
                 isLoading = isLoading,
                 hasLoadedOnce = hasLoadedOnce,
                 loadError = loadError,
-                allPhotos = allLoadedPhotos,
+                albums = loadedAlbums,
+                selectedAlbumIds = selectedAlbumIds,
+                libraryTotalCount = allLoadedPhotos.size,
+                allPhotos = scopedPhotos,
                 unreviewedPhotos = unreviewed,
                 deletionQueue = deletionQueue,
                 keptCount = keptCount,
                 reviewedCount = reviewedCount,
-                totalCount = allLoadedPhotos.size,
+                totalCount = scopedPhotos.size,
                 estimatedBytesToFree = estimatedBytes,
-                canUndo = swipeHistory.isNotEmpty(),
+                canUndo = canUndoScoped,
                 deletionOutcome = if (clearOutcome) DeletionOutcome.Idle else current.deletionOutcome
             )
         }

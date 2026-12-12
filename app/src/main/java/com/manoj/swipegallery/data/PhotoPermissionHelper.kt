@@ -1,4 +1,4 @@
-package com.example.data
+package com.manoj.swipegallery.data
 
 import android.Manifest
 import android.app.Activity
@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.example.data.model.PermissionAccessState
+import com.manoj.swipegallery.data.model.PermissionAccessState
 
 /**
  * Handles modern Android photo permission checks across API 24–36,

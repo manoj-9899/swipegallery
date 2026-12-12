@@ -1,4 +1,4 @@
-package com.example.data
+package com.manoj.swipegallery.data
 
 import android.content.Context
 import coil.ImageLoader

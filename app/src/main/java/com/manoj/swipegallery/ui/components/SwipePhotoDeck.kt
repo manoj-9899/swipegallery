@@ -1,9 +1,8 @@
-package com.example.ui.components
+package com.manoj.swipegallery.ui.components
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,9 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,26 +56,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Scale
 import coil.size.Size
-import com.example.R
-import com.example.data.FormatUtils
-import com.example.data.SwipeImageLoaderProvider
-import com.example.data.model.PhotoItem
-import com.example.data.model.SwipeDecision
-import com.example.ui.theme.PhotoOverlayScrim
-import com.example.ui.theme.SwipeTheme
+import com.manoj.swipegallery.R
+import com.manoj.swipegallery.data.FormatUtils
+import com.manoj.swipegallery.data.SwipeImageLoaderProvider
+import com.manoj.swipegallery.data.model.PhotoItem
+import com.manoj.swipegallery.data.model.SwipeDecision
+import com.manoj.swipegallery.ui.theme.PhotoOverlayScrim
+import com.manoj.swipegallery.ui.theme.SwipeMotion
+import com.manoj.swipegallery.ui.theme.SwipeTheme
+import com.manoj.swipegallery.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private val CARD_CORNER_RADIUS = 24.dp
-private const val SWIPE_DECODE_WIDTH = 1440
-private const val SWIPE_DECODE_HEIGHT = 1920
+private const val MAX_SWIPE_DECODE_PX = 2048
 
 /**
  * Full-screen editorial swipeable photo card deck.
- * Renders the peeking next card behind the active draggable card and prefetches only
- * the next 1-2 photos to stay smooth and memory-safe across large galleries.
+ * Renders the complete uncropped photo with smooth drag translation, rotation, subtle scaling,
+ * fade-out exit transitions, peeking next-card promotion, and gentle Undo re-entry.
  */
 @Composable
 fun SwipePhotoDeck(
@@ -87,19 +87,23 @@ fun SwipePhotoDeck(
     upcomingPreviewUris: List<Uri>,
     pendingProgrammaticSwipe: Pair<Long, SwipeDecision>?,
     onProgrammaticSwipeConsumed: () -> Unit,
+    undoRevealToken: Int,
+    onDragDirectionChanged: (Float) -> Unit,
     onSwiped: (PhotoItem, SwipeDecision) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { SwipeImageLoaderProvider.get(context) }
+    val reducedMotion = rememberReducedMotion()
 
-    // Prefetch only the next 1-2 upcoming photos at bounded decode resolution
+    // Prefetch only the next 1-2 upcoming photos at bounded decode resolution preserving aspect ratio
     LaunchedEffect(upcomingPreviewUris) {
         upcomingPreviewUris.forEach { uri ->
             val request = ImageRequest.Builder(context)
                 .data(uri)
-                .size(Size(SWIPE_DECODE_WIDTH, SWIPE_DECODE_HEIGHT))
+                .size(Size(MAX_SWIPE_DECODE_PX, MAX_SWIPE_DECODE_PX))
                 .scale(Scale.FIT)
+                .precision(Precision.INEXACT)
                 .build()
             imageLoader.enqueue(request)
         }
@@ -110,35 +114,94 @@ fun SwipePhotoDeck(
         val cardWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
         val swipeThresholdPx = cardWidthPx * 0.28f
 
+        // Track whether the current card appeared due to an Undo action
+        var lastHandledUndoToken by remember { mutableStateOf(undoRevealToken) }
+
         // Key the active card's Animatable state to currentPhoto.id so transitions snap cleanly
         key(currentPhoto.id) {
+            val isUndoEntry = undoRevealToken != lastHandledUndoToken
             val scope = rememberCoroutineScope()
             val haptics = LocalHapticFeedback.current
             val offsetX = remember { Animatable(0f) }
             val offsetY = remember { Animatable(0f) }
+            val exitAlpha = remember { Animatable(1f) }
+            val entryScale = remember { Animatable(if (isUndoEntry && !reducedMotion) 0.95f else 1f) }
+            val entryAlpha = remember { Animatable(if (isUndoEntry && !reducedMotion) 0.45f else 1f) }
             var isAnimatingOut by remember { mutableStateOf(false) }
             var crossedThresholdHaptic by remember { mutableStateOf(false) }
-            var fitFullFrame by remember { mutableStateOf(false) }
+
+            LaunchedEffect(currentPhoto.id, undoRevealToken) {
+                onDragDirectionChanged(0f)
+                if (isUndoEntry) {
+                    lastHandledUndoToken = undoRevealToken
+                    if (!reducedMotion) {
+                        coroutineScope {
+                            launch {
+                                entryScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.80f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                            launch {
+                                entryAlpha.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(
+                                        durationMillis = SwipeMotion.DURATION_SHORT,
+                                        easing = SwipeMotion.StandardEasing
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             val dragProgress = (abs(offsetX.value) / swipeThresholdPx).coerceIn(0f, 1f)
+            val exitProgress = (abs(offsetX.value) / (cardWidthPx * 1.2f)).coerceIn(0f, 1f)
+            val nextCardPromotion = maxOf(dragProgress, exitProgress)
 
             fun triggerExitAnimation(decision: SwipeDecision) {
                 if (isAnimatingOut) return
                 isAnimatingOut = true
                 scope.launch {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    val targetX = if (decision == SwipeDecision.KEEP) {
-                        cardWidthPx * 1.45f
-                    } else {
-                        -cardWidthPx * 1.45f
-                    }
-                    offsetX.animateTo(
-                        targetValue = targetX,
-                        animationSpec = tween(
-                            durationMillis = 220,
-                            easing = FastOutSlowInEasing
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDragDirectionChanged(if (decision == SwipeDecision.KEEP) 1f else -1f)
+                    if (reducedMotion) {
+                        exitAlpha.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 100)
                         )
-                    )
+                    } else {
+                        val targetX = if (decision == SwipeDecision.KEEP) {
+                            cardWidthPx * 1.38f
+                        } else {
+                            -cardWidthPx * 1.38f
+                        }
+                        coroutineScope {
+                            launch {
+                                offsetX.animateTo(
+                                    targetValue = targetX,
+                                    animationSpec = tween(
+                                        durationMillis = 230,
+                                        easing = SwipeMotion.ExitEasing
+                                    )
+                                )
+                            }
+                            launch {
+                                exitAlpha.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = tween(
+                                        durationMillis = 210,
+                                        easing = SwipeMotion.ExitEasing
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    onDragDirectionChanged(0f)
                     onSwiped(currentPhoto, decision)
                 }
             }
@@ -155,15 +218,18 @@ fun SwipePhotoDeck(
                 }
             }
 
-            // Peeking next photo card behind active card
+            // Peeking next photo card smoothly gliding into position behind the active card
             if (nextPhoto != null) {
-                val peekScale = 0.955f + (0.045f * dragProgress)
-                val peekTranslationY = with(density) { (12.dp * (1f - dragProgress)).toPx() }
-                val peekAlpha = 0.72f + (0.28f * dragProgress)
+                val peekScale = if (reducedMotion) 1f else 0.96f + (0.04f * nextCardPromotion)
+                val peekTranslationY = if (reducedMotion) {
+                    0f
+                } else {
+                    with(density) { (10.dp * (1f - nextCardPromotion)).toPx() }
+                }
+                val peekAlpha = if (reducedMotion) 0.9f else 0.76f + (0.24f * nextCardPromotion)
 
                 PhotoCardSurface(
                     photo = nextPhoto,
-                    fitFullFrame = false,
                     showMetadata = false,
                     modifier = Modifier
                         .fillMaxSize()
@@ -177,18 +243,22 @@ fun SwipePhotoDeck(
             }
 
             // Active swipeable photo card
-            val rotationDegrees = (offsetX.value / cardWidthPx) * 11f
+            val rotationDegrees = if (reducedMotion) 0f else (offsetX.value / cardWidthPx) * 9.5f
+            val dragScale = if (reducedMotion) 1f else 1f - (0.025f * dragProgress)
+            val combinedScale = dragScale * entryScale.value
+            val combinedAlpha = (exitAlpha.value * entryAlpha.value).coerceIn(0f, 1f)
+
             val semantic = SwipeTheme.semantic
             val isKeepDirection = offsetX.value > 0f
-            val tintAlpha = dragProgress * 0.14f
+            val tintAlpha = dragProgress * 0.13f
             val directionTint = when {
                 offsetX.value > 6f -> semantic.keep.copy(alpha = tintAlpha)
                 offsetX.value < -6f -> semantic.trash.copy(alpha = tintAlpha)
                 else -> Color.Transparent
             }
             val borderColor = when {
-                offsetX.value > 12f -> semantic.keep.copy(alpha = dragProgress * 0.65f)
-                offsetX.value < -12f -> semantic.trash.copy(alpha = dragProgress * 0.65f)
+                offsetX.value > 12f -> semantic.keep.copy(alpha = dragProgress * 0.62f)
+                offsetX.value < -12f -> semantic.trash.copy(alpha = dragProgress * 0.62f)
                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
             }
 
@@ -200,6 +270,9 @@ fun SwipePhotoDeck(
                         translationX = offsetX.value
                         translationY = offsetY.value
                         rotationZ = rotationDegrees
+                        scaleX = combinedScale
+                        scaleY = combinedScale
+                        alpha = combinedAlpha
                     }
                     .pointerInput(currentPhoto.id) {
                         detectDragGestures(
@@ -211,23 +284,18 @@ fun SwipePhotoDeck(
                                     currentX <= -swipeThresholdPx -> triggerExitAnimation(SwipeDecision.DELETE)
                                     else -> {
                                         crossedThresholdHaptic = false
+                                        onDragDirectionChanged(0f)
                                         scope.launch {
                                             launch {
                                                 offsetX.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.72f,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
+                                                    animationSpec = SwipeMotion.gentleSpring(reducedMotion)
                                                 )
                                             }
                                             launch {
                                                 offsetY.animateTo(
                                                     targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.72f,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
+                                                    animationSpec = SwipeMotion.gentleSpring(reducedMotion)
                                                 )
                                             }
                                         }
@@ -237,9 +305,20 @@ fun SwipePhotoDeck(
                             onDragCancel = {
                                 if (isAnimatingOut) return@detectDragGestures
                                 crossedThresholdHaptic = false
+                                onDragDirectionChanged(0f)
                                 scope.launch {
-                                    launch { offsetX.animateTo(0f, spring(dampingRatio = 0.75f)) }
-                                    launch { offsetY.animateTo(0f, spring(dampingRatio = 0.75f)) }
+                                    launch {
+                                        offsetX.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = SwipeMotion.gentleSpring(reducedMotion)
+                                        )
+                                    }
+                                    launch {
+                                        offsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = SwipeMotion.gentleSpring(reducedMotion)
+                                        )
+                                    }
                                 }
                             },
                             onDrag = { change, dragAmount ->
@@ -247,10 +326,13 @@ fun SwipePhotoDeck(
                                 change.consume()
                                 scope.launch {
                                     val nextX = offsetX.value + dragAmount.x
-                                    val nextY = (offsetY.value + dragAmount.y * 0.25f)
-                                        .coerceIn(-120f, 120f)
+                                    val nextY = (offsetY.value + dragAmount.y * 0.22f)
+                                        .coerceIn(-100f, 100f)
                                     offsetX.snapTo(nextX)
                                     offsetY.snapTo(nextY)
+
+                                    val signedProgress = (nextX / swipeThresholdPx).coerceIn(-1f, 1f)
+                                    onDragDirectionChanged(signedProgress)
 
                                     val nowCrossed = abs(nextX) >= swipeThresholdPx
                                     if (nowCrossed && !crossedThresholdHaptic) {
@@ -263,27 +345,23 @@ fun SwipePhotoDeck(
                             }
                         )
                     }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { fitFullFrame = !fitFullFrame }
-                    )
             ) {
                 PhotoCardSurface(
                     photo = currentPhoto,
-                    fitFullFrame = fitFullFrame,
                     showMetadata = true,
                     borderColor = borderColor,
                     overlayTint = directionTint,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Directional KEEP / TRASH stamp overlays
-                val stampVisible = abs(offsetX.value) > 20f
+                // Directional KEEP / DELETE stamp overlays
+                val stampVisible = abs(offsetX.value) > 18f
+                val stampScale = if (reducedMotion) 1f else 0.92f + (0.08f * dragProgress)
+
                 AnimatedVisibility(
                     visible = stampVisible && isKeepDirection,
-                    enter = fadeIn(tween(90)),
-                    exit = fadeOut(tween(90)),
+                    enter = fadeIn(tween(110)),
+                    exit = fadeOut(tween(110)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(20.dp)
@@ -291,14 +369,15 @@ fun SwipePhotoDeck(
                     SwipeStampBadge(
                         label = stringResource(R.string.review_stamp_keep),
                         isKeep = true,
-                        alpha = (dragProgress * 1.15f).coerceIn(0.25f, 1f)
+                        alpha = (dragProgress * 1.15f).coerceIn(0.28f, 1f),
+                        scale = stampScale
                     )
                 }
 
                 AnimatedVisibility(
                     visible = stampVisible && !isKeepDirection,
-                    enter = fadeIn(tween(90)),
-                    exit = fadeOut(tween(90)),
+                    enter = fadeIn(tween(110)),
+                    exit = fadeOut(tween(110)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(20.dp)
@@ -306,7 +385,8 @@ fun SwipePhotoDeck(
                     SwipeStampBadge(
                         label = stringResource(R.string.review_stamp_trash),
                         isKeep = false,
-                        alpha = (dragProgress * 1.15f).coerceIn(0.25f, 1f)
+                        alpha = (dragProgress * 1.15f).coerceIn(0.28f, 1f),
+                        scale = stampScale
                     )
                 }
             }
@@ -317,7 +397,6 @@ fun SwipePhotoDeck(
 @Composable
 private fun PhotoCardSurface(
     photo: PhotoItem,
-    fitFullFrame: Boolean,
     showMetadata: Boolean,
     modifier: Modifier = Modifier,
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
@@ -344,53 +423,64 @@ private fun PhotoCardSurface(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(CARD_CORNER_RADIUS))
+                .background(semantic.photoBackdrop)
         ) {
             val request = remember(photo.contentUri) {
                 ImageRequest.Builder(context)
                     .data(photo.contentUri)
-                    .size(Size(SWIPE_DECODE_WIDTH, SWIPE_DECODE_HEIGHT))
+                    .size(Size(MAX_SWIPE_DECODE_PX, MAX_SWIPE_DECODE_PX))
                     .scale(Scale.FIT)
+                    .precision(Precision.INEXACT)
                     .crossfade(false)
                     .build()
             }
 
-            SubcomposeAsyncImage(
-                model = request,
-                imageLoader = imageLoader,
-                contentDescription = stringResource(R.string.review_photo_cd, formattedDate),
-                contentScale = if (fitFullFrame) ContentScale.Fit else ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(semantic.photoBackdrop)
-                    )
-                },
-                error = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(semantic.photoBackdrop)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.BrokenImage,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
+            // Inner frame keeps all four edges and corners of the original photo completely unclipped
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                SubcomposeAsyncImage(
+                    model = request,
+                    imageLoader = imageLoader,
+                    contentDescription = stringResource(R.string.review_photo_cd, formattedDate),
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(semantic.photoBackdrop)
                         )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(
-                            text = stringResource(R.string.review_photo_error),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    },
+                    error = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(semantic.photoBackdrop)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.BrokenImage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = stringResource(R.string.review_photo_error),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-            )
+                )
+            }
 
             if (overlayTint != Color.Transparent) {
                 Box(
@@ -433,7 +523,8 @@ private fun PhotoCardSurface(
 private fun SwipeStampBadge(
     label: String,
     isKeep: Boolean,
-    alpha: Float
+    alpha: Float,
+    scale: Float
 ) {
     val semantic = SwipeTheme.semantic
     val accent = if (isKeep) semantic.keep else semantic.trash
@@ -441,7 +532,11 @@ private fun SwipeStampBadge(
     val border = if (isKeep) semantic.keepBorder else semantic.trashBorder
 
     Surface(
-        modifier = Modifier.graphicsLayer { this.alpha = alpha },
+        modifier = Modifier.graphicsLayer {
+            this.alpha = alpha
+            scaleX = scale
+            scaleY = scale
+        },
         shape = RoundedCornerShape(100.dp),
         color = container.copy(alpha = 0.95f),
         border = BorderStroke(1.5.dp, border),

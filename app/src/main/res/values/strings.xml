@@ -26,6 +26,32 @@
     <string name="home_permission_denied_subtitle">SwipeGallery reads photos locally on your device to let you review and safely move unwanted shots to Trash.</string>
     <string name="home_permission_permanent_subtitle">Photo access was turned off. Enable Photos permission in Android Settings to begin cleaning.</string>
     <string name="home_error_loading">Could not load your photo library. Please try again.</string>
+    <string name="home_source_albums_label">Source albums</string>
+    <string name="home_source_albums_all">All albums (%1$d)</string>
+    <string name="home_source_albums_none">No albums selected</string>
+    <string name="home_source_albums_selected_count">%1$d of %2$d albums</string>
+    <string name="home_source_albums_change">Choose</string>
+    <string name="home_select_albums_hint">Select at least one album to begin cleaning.</string>
+
+    <!-- Album Selection Screen -->
+    <string name="albums_eyebrow">SOURCE ALBUMS</string>
+    <string name="albums_title">Choose albums</string>
+    <string name="albums_back_cd">Back to Home</string>
+    <string name="albums_refresh_cd">Refresh albums</string>
+    <string name="albums_select_all">Select All</string>
+    <string name="albums_deselect_all">Deselect All</string>
+    <string name="albums_summary_selected">%1$d of %2$d selected · %3$d photos</string>
+    <string name="albums_summary_none">No albums selected</string>
+    <string name="albums_photo_count_plural">%1$d photos</string>
+    <string name="albums_photo_count_single">1 photo</string>
+    <string name="albums_start_cleaning_count">Start Cleaning (%1$d)</string>
+    <string name="albums_resume_cleaning_count">Resume Cleaning (%1$d left)</string>
+    <string name="albums_none_selected_hint">Select at least one album to start cleaning</string>
+    <string name="albums_empty_title">No photo albums found</string>
+    <string name="albums_empty_subtitle">No image folders were detected on your device. Tap refresh to scan again.</string>
+    <string name="albums_fallback_name">Other Photos</string>
+    <string name="albums_selected_cd">Selected</string>
+    <string name="albums_not_selected_cd">Not selected</string>
 
     <!-- Review Screen -->
     <string name="review_back_cd">Back to Home</string>
@@ -33,7 +59,7 @@
     <string name="review_finish_button">Finish</string>
     <string name="review_finish_with_count">Finish (%1$d)</string>
     <string name="review_stamp_keep">KEEP</string>
-    <string name="review_stamp_trash">TRASH</string>
+    <string name="review_stamp_trash">DELETE</string>
     <string name="review_action_trash">Trash</string>
     <string name="review_action_undo">Undo</string>
     <string name="review_action_keep">Keep</string>
